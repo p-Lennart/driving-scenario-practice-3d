@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Driving Scenario Practice</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.172.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="sim-canvas" aria-label="3D Driving Simulator View"></canvas>
+
+  <header class="hud-top">
+    <div class="hud-row">
+      <div id="scenario-buttons" class="btn-group" role="group" aria-label="Scenarios">
+        <button type="button" class="hud-btn active" data-scenario="right-on-red">Right on Red</button>
+        <button type="button" class="hud-btn" data-scenario="unprotected-left">Unprotected Left</button>
+        <button type="button" class="hud-btn" data-scenario="multi-lane-roundabout">Roundabout</button>
+        <button type="button" class="hud-btn" data-scenario="highway-onramp">Highway Onramp</button>
+      </div>
+
+      <div class="hud-divider"></div>
+
+      <div id="density-buttons" class="btn-group" role="group" aria-label="Traffic Density">
+        <button type="button" class="hud-btn" data-density="light">Light</button>
+        <button type="button" class="hud-btn" data-density="medium">Medium</button>
+        <button type="button" class="hud-btn active" data-density="dense">Dense</button>
+      </div>
+
+      <div class="hud-divider"></div>
+
+      <div class="btn-group" role="group" aria-label="Replay Controls">
+        <button type="button" id="btn-replay-same" class="hud-btn">Replay Same (R)</button>
+        <button type="button" id="btn-replay-new" class="hud-btn">New Pattern (N)</button>
+      </div>
+
+      <span id="seed-badge" class="seed-badge" title="Traffic RNG Seed">Seed #0000</span>
+    </div>
+
+    <div class="hud-objective-row">
+      <span id="scenario-objective" class="objective-text">Loading scenario...</span>
+      <span id="live-hint" class="live-hint hidden"></span>
+    </div>
+  </header>
+
+  <div id="hud-hint" class="hud-hint">
+    Click view to look &bull; WASD drive &bull; Q/E signals &bull; C/Right-click center &bull; R/N replay
+  </div>
+
+  <div id="result-overlay" class="result-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="result-title">
+    <div class="result-card">
+      <div id="result-badge" class="result-badge">PASSED</div>
+      <h2 id="result-title" class="result-title">Scenario Complete</h2>
+
+      <div class="result-stats">
+        <div class="stat-box">
+          <span class="stat-label">Elapsed Time</span>
+          <span id="stat-time" class="stat-value">0.0s</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Min Clearance</span>
+          <span id="stat-clearance" class="stat-value">-- m</span>
+        </div>
+      </div>
+
+      <ul id="result-rules" class="result-rules"></ul>
+
+      <div class="result-actions">
+        <button type="button" id="overlay-replay-same" class="action-btn">Replay Same (R)</button>
+        <button type="button" id="overlay-replay-new" class="action-btn">New Pattern (N)</button>
+        <button type="button" id="overlay-next-scenario" class="action-btn primary">Next Scenario</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
