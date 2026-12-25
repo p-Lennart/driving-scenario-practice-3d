@@ -1073,67 +1073,60 @@ function buildRoundaboutScenario() {
     return {
       points: pts,
       yieldAtS: 112 - yieldDist,
+      entryLeg: kIn,
+      exitLeg: kOut,
+      turns,
+      useInner,
       signalWindows: [
         { startS: Math.max(entryLen + 2, exitStartS - 14), endS: exitStartS + 16, side: 'right' },
       ],
     };
   }
 
-  // Build rich multi-lane roundabout AI routes (NO South-outer entry so player isn't rear-ended!)
+  // Build FHWA-compliant 2-lane roundabout AI routes (NO South-outer entry so player isn't rear-ended!)
+  // Outer lane = 1st (right) or 2nd (straight) exit only; inner lane = 2nd (straight) or 3rd (left) exit only.
   // Legs: 0=S, 1=E, 2=N, 3=W
-  const rW_to_N_outer = buildRoundaboutRoute(3, 2, false); // West -> South -> East -> North (3/4 loop in outer lane, passes right across South entry!)
-  const rW_to_E_outer = buildRoundaboutRoute(3, 1, false); // West -> South -> East (passes right across South entry!)
-  const rW_to_N_inner = buildRoundaboutRoute(3, 2, true);  // West -> South -> East -> North (inner lane)
-  const rW_to_E_inner = buildRoundaboutRoute(3, 1, true);  // West -> South -> East (inner lane)
-  const rN_to_S_inner = buildRoundaboutRoute(2, 0, true);  // North -> West -> South (inner lane)
-  const rN_to_E_inner = buildRoundaboutRoute(2, 1, true);  // North -> West -> South -> East (passes across South entry!)
-  const rE_to_W_outer = buildRoundaboutRoute(1, 3, false); // East -> North -> West
-  const rE_to_S_outer = buildRoundaboutRoute(1, 0, false); // East -> North -> West -> South
-  const rS_to_N_inner = buildRoundaboutRoute(0, 2, true);  // South inner -> East -> North inner
-
-  const allCirculatingIds = [
-    'rb-w-n-outer',
-    'rb-w-e-outer',
-    'rb-w-n-inner',
-    'rb-w-e-inner',
-    'rb-n-s-inner',
-    'rb-n-e-inner',
-    'rb-e-w-outer',
-    'rb-e-s-outer',
-    'rb-s-n-inner',
+  const routeDefs = [
+    { id: 'rb-w-e-outer', built: buildRoundaboutRoute(3, 1, false), weight: 3.2, priority: 10, speedLimitMps: 11.2, extra: { gapGroup: 'rb-west' } },
+    { id: 'rb-w-s-outer', built: buildRoundaboutRoute(3, 0, false), weight: 1.0, priority: 10, speedLimitMps: 10.5, extra: { gapGroup: 'rb-west' } },
+    { id: 'rb-w-n-inner', built: buildRoundaboutRoute(3, 2, true), weight: 2.0, priority: 10, speedLimitMps: 9.4, extra: { gapGroup: 'rb-west' } },
+    { id: 'rb-w-e-inner', built: buildRoundaboutRoute(3, 1, true), weight: 2.0, priority: 10, speedLimitMps: 9.4, extra: { gapGroup: 'rb-west' } },
+    { id: 'rb-n-s-outer', built: buildRoundaboutRoute(2, 0, false), weight: 1.4, priority: 10, speedLimitMps: 11.2 },
+    { id: 'rb-n-s-inner', built: buildRoundaboutRoute(2, 0, true), weight: 1.5, priority: 10, speedLimitMps: 9.4 },
+    { id: 'rb-n-e-inner', built: buildRoundaboutRoute(2, 1, true), weight: 2.0, priority: 10, speedLimitMps: 9.4 },
+    { id: 'rb-e-w-outer', built: buildRoundaboutRoute(1, 3, false), weight: 1.8, priority: 10, speedLimitMps: 11.2 },
+    { id: 'rb-e-n-outer', built: buildRoundaboutRoute(1, 2, false), weight: 1.0, priority: 10, speedLimitMps: 10.5 },
+    { id: 'rb-e-s-inner', built: buildRoundaboutRoute(1, 0, true), weight: 1.4, priority: 10, speedLimitMps: 9.4 },
+    { id: 'rb-s-n-inner', built: buildRoundaboutRoute(0, 2, true), weight: 1.1, priority: 10, speedLimitMps: 9.4 },
   ];
 
-  function makeRbRoute(id, built, weight, priority, extra = {}) {
-    return {
-      id,
-      points: built.points,
-      speedLimitMps: 11.2, // ~25 mph circulating
-      spawnWeight: weight,
-      priority,
-      signalWindows: built.signalWindows,
-      yieldRules: [
-        {
-          yieldAtS: built.yieldAtS,
-          checkRoutes: allCirculatingIds.filter((r) => r !== id),
-          circleRadiusMax: 21.5,
-          minTimeToYield: 3.4,
-        },
-      ],
-      ...extra,
-    };
+  function getConflictCheckRoutes(entryLeg, selfId) {
+    return routeDefs
+      .filter((other) => {
+        if (other.id === selfId) return false;
+        const rel = (entryLeg - other.built.entryLeg + 4) % 4;
+        return rel > 0 && rel < other.built.turns;
+      })
+      .map((other) => other.id);
   }
 
-  const aiRoutes = [
-    makeRbRoute('rb-w-n-outer', rW_to_N_outer, 2.2, 10, { gapGroup: 'rb-west' }),
-    makeRbRoute('rb-w-e-outer', rW_to_E_outer, 2.4, 10, { gapGroup: 'rb-west' }),
-    makeRbRoute('rb-w-n-inner', rW_to_N_inner, 1.8, 10, { gapGroup: 'rb-west' }),
-    makeRbRoute('rb-w-e-inner', rW_to_E_inner, 1.8, 10, { gapGroup: 'rb-west' }),
-    makeRbRoute('rb-n-s-inner', rN_to_S_inner, 1.6, 10),
-    makeRbRoute('rb-n-e-inner', rN_to_E_inner, 1.8, 10),
-    makeRbRoute('rb-e-w-outer', rE_to_W_outer, 1.6, 10),
-    makeRbRoute('rb-e-s-outer', rE_to_S_outer, 1.4, 10),
-    makeRbRoute('rb-s-n-inner', rS_to_N_inner, 1.0, 9),
-  ];
+  const aiRoutes = routeDefs.map((def) => ({
+    id: def.id,
+    points: def.built.points,
+    speedLimitMps: def.speedLimitMps,
+    spawnWeight: def.weight,
+    priority: def.priority,
+    signalWindows: def.built.signalWindows,
+    yieldRules: [
+      {
+        yieldAtS: def.built.yieldAtS,
+        checkRoutes: getConflictCheckRoutes(def.built.entryLeg, def.id),
+        circleRadiusMax: 25.0,
+        minTimeToYield: def.built.useInner ? 4.2 : 3.9,
+      },
+    ],
+    ...(def.extra ?? {}),
+  }));
 
   // Note: North exit outer lane is at x = +6.2, z < -25 (moving North -Z, yaw = 0)
   // Verify: in rotCCW90(-laneOff, +Z, k=2): rotCCW90(-6.2, 42, 2) = (+6.2, -42)!

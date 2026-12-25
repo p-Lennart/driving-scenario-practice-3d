@@ -779,9 +779,23 @@ test('session: multi-lane-roundabout CCW outer lane + right exit signal passes, 
         if (curA < -Math.PI / 2 + 0.45) {
           input = steerToward(p, 6.2, -32.0, 8.5);
         } else {
+          // Since AI traffic ignores the player, slow for any AI vehicle entering from East ahead of us
+          const eastHazard =
+            p.x > 6.0 &&
+            p.z > -4.0 &&
+            st.vehicles.some(
+              (v) =>
+                v.x > 10.0 &&
+                v.x < 26.0 &&
+                v.z > -12.0 &&
+                v.z < 2.0 &&
+                v.z < p.z + 2.0
+            );
           const tx = 18.2 * Math.cos(lookA);
           const tz = 18.2 * Math.sin(lookA);
-          input = steerToward(p, tx, tz, 8.0);
+          input = eastHazard
+            ? { ...steerToward(p, tx, tz, 2.0), gas: false, brake: p.speed > 1.5 }
+            : steerToward(p, tx, tz, 8.0);
         }
       } else {
         input = steerToward(p, 6.2, -46.0, 10.0);
@@ -1103,4 +1117,94 @@ test('pedestrianEngine & session: strict signal compliance, no deadlocks, grass 
     pedColSess.step(input, 1 / 60);
   }
   assert.ok(hitPed, 'Driving into a crossing pedestrian should trigger pedestrian collision');
+});
+
+test('trafficEngine: roundabout circulating cars never false-yield or deadlock at entrances across densities & seeds', () => {
+  const scenario = getScenario('multi-lane-roundabout');
+  const routeById = new Map(scenario.aiRoutes.map((r) => [r.id, r]));
+  const densities = Object.keys(DENSITY_PRESETS);
+  const seeds = [4203, 1001, 2002, 3003];
+  const dt = 1 / 30;
+  const steps = Math.round(50 / dt);
+
+  for (const density of densities) {
+    let sawYieldSlowdown = false;
+
+    for (const seed of seeds) {
+      const engine = createTrafficEngine(scenario, { seed, density });
+      const slowStreak = new Map();
+      const falseSlowStreak = new Map();
+
+      for (let stepIdx = 0; stepIdx < steps; stepIdx++) {
+        engine.step(dt);
+        const t = (stepIdx + 1) * dt;
+        const vehicles = engine.getVehicles();
+
+        for (let i = 0; i < vehicles.length; i++) {
+          const v = vehicles[i];
+          for (let j = i + 1; j < vehicles.length; j++) {
+            assert.equal(
+              checkObbCollision(v, vehicles[j], 0),
+              false,
+              `Roundabout OBB collision (${density}, seed=${seed}, t=${t.toFixed(2)}s): #${v.id}(${v.routeId}) vs #${vehicles[j].id}(${vehicles[j].routeId})`
+            );
+          }
+
+          const route = routeById.get(v.routeId);
+          const yieldAtS = route.yieldRules[0].yieldAtS;
+          const frontS = v.s + v.length * 0.5;
+          const r = Math.hypot(v.x, v.z);
+
+          // Approaching AI vehicles must still yield cleanly behind the yield line
+          if (frontS > yieldAtS - 8.0 && frontS <= yieldAtS + 0.2 && v.speed < 5.5 && v.braking) {
+            sawYieldSlowdown = true;
+          }
+
+          // No stopped vehicle may sit creeping just past its yield line blocking an entrance mouth
+          if (v.speed < 0.5 && frontS > yieldAtS + 0.1 && v.s < yieldAtS + 4.0) {
+            assert.fail(
+              `Roundabout (${density}, seed=${seed}, t=${t.toFixed(2)}s): stopped vehicle #${v.id}(${v.routeId}) crept past yieldAtS (${frontS.toFixed(2)} > ${yieldAtS.toFixed(2)})`
+            );
+          }
+
+          // Circulating vehicles inside the ring must never stall/deadlock or false-yield to waiting entrants
+          const isCirculating = v.s > yieldAtS + 6.0 && r <= 20.5;
+          if (isCirculating && v.speed < 1.5) {
+            const dur = (slowStreak.get(v.id) ?? 0) + dt;
+            slowStreak.set(v.id, dur);
+            assert.ok(
+              dur < 1.0,
+              `Roundabout (${density}, seed=${seed}, t=${t.toFixed(2)}s): circulating #${v.id}(${v.routeId}, s=${v.s.toFixed(1)}, r=${r.toFixed(1)}) stalled (${v.speed.toFixed(2)} m/s) for ${dur.toFixed(2)}s`
+            );
+          } else {
+            slowStreak.set(v.id, 0);
+          }
+
+          if (isCirculating && v.speed < 5.0 && v.accel < -0.5) {
+            const hasNearbyCirculating = vehicles.some((other) => {
+              if (other.id === v.id) return false;
+              const oRoute = routeById.get(other.routeId);
+              const oYieldAtS = oRoute.yieldRules[0].yieldAtS;
+              const oR = Math.hypot(other.x, other.z);
+              return other.s > oYieldAtS + 0.6 && oR <= 22.0 && distance2D(v.x, v.z, other.x, other.z) < 22.0;
+            });
+            if (!hasNearbyCirculating) {
+              const dur = (falseSlowStreak.get(v.id) ?? 0) + dt;
+              falseSlowStreak.set(v.id, dur);
+              assert.ok(
+                dur < 0.5,
+                `Roundabout (${density}, seed=${seed}, t=${t.toFixed(2)}s): circulating #${v.id}(${v.routeId}) false-braked to ${v.speed.toFixed(2)} m/s for ${dur.toFixed(2)}s with no other circulating vehicle within 22m`
+              );
+            } else {
+              falseSlowStreak.set(v.id, 0);
+            }
+          } else {
+            falseSlowStreak.set(v.id, 0);
+          }
+        }
+      }
+    }
+
+    assert.ok(sawYieldSlowdown, `Expected approaching AI vehicles to yield in roundabout (${density})`);
+  }
 });

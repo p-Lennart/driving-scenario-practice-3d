@@ -145,6 +145,7 @@ function buildRouteConflicts(compiledRoutes) {
       let bMin = Infinity;
       let bMax = -Infinity;
       let maxHeadingDiff = 0;
+      let minHeadingDiff = Infinity;
 
       for (let ia = 0; ia < ptsA.length; ia++) {
         const pa = ptsA[ia];
@@ -154,6 +155,7 @@ function buildRouteConflicts(compiledRoutes) {
           if (distance2D(pa.x, pa.z, pb.x, pb.z) < conflictThreshold) {
             const hd = Math.abs(angleDiff(pa.yaw, pb.yaw));
             if (hd > maxHeadingDiff) maxHeadingDiff = hd;
+            if (hd < minHeadingDiff) minHeadingDiff = hd;
             hitB = true;
             if (pb.s < bMin) bMin = pb.s;
             if (pb.s > bMax) bMax = pb.s;
@@ -166,9 +168,9 @@ function buildRouteConflicts(compiledRoutes) {
           }
           aEnd = pa.s;
         } else if (inZone) {
-          // Only record as a crossing/merge-entry conflict if headings diverge (> 0.25 rad)
-          // and zone is localized (< 22 m); long shared-heading corridors use forward IDM.
-          if (maxHeadingDiff > 0.25 && aEnd - aStart < 22.0) {
+          // Only record as a crossing conflict if headings stay divergent (> 0.25 rad)
+          // and zone is localized (< 22 m); tangential merges and shared corridors use 4c + forward IDM.
+          if (minHeadingDiff > 0.25 && maxHeadingDiff > 0.25 && aEnd - aStart < 22.0) {
             compiledRoutes[i].conflictsWith.push({
               otherRouteIdx: j,
               aStart,
@@ -181,9 +183,10 @@ function buildRouteConflicts(compiledRoutes) {
           bMin = Infinity;
           bMax = -Infinity;
           maxHeadingDiff = 0;
+          minHeadingDiff = Infinity;
         }
       }
-      if (inZone && maxHeadingDiff > 0.25 && aEnd - aStart < 22.0) {
+      if (inZone && minHeadingDiff > 0.25 && maxHeadingDiff > 0.25 && aEnd - aStart < 22.0) {
         compiledRoutes[i].conflictsWith.push({
           otherRouteIdx: j,
           aStart,
@@ -456,39 +459,57 @@ export function createTrafficEngine(scenario, options = {}) {
       }
 
       // 4c. Roundabout yield rules (only while approaching yield line)
+      let mustHoldBeforeYieldLine = false;
+      let yieldLineMaxS = Infinity;
       for (let y = 0; y < route.yieldRules.length; y++) {
         const yr = route.yieldRules[y];
         const frontS = v.s + v.length * 0.5;
         const distToYield = yr.yieldAtS - frontS;
-        if (distToYield >= -0.4 && distToYield < 24.0) {
+        if (distToYield >= -0.05 && distToYield < 34.0) {
           const entryPt = route.path.sample(yr.yieldAtS + 6.5);
+          const entryAngle = Math.atan2(entryPt.z, entryPt.x);
+          const vArrive = Math.max(0, distToYield) / Math.max(3.5, v.speed);
           let threat = false;
           for (let j = 0; j < vehicles.length; j++) {
             const other = vehicles[j];
             if (other.id === v.id) continue;
             if (!yr.checkRoutes.includes(other.routeId)) continue;
+            const otherRoute = compiledRoutes[other.routeIdx];
+            const otherYieldAtS = otherRoute.yieldRules[0]?.yieldAtS;
+            if (otherYieldAtS != null && other.s + other.length * 0.5 <= otherYieldAtS + 0.6) {
+              continue;
+            }
             const rOther = Math.hypot(other.x, other.z);
             if (rOther > yr.circleRadiusMax) continue;
 
-            const dEntry = distance2D(other.x, other.z, entryPt.x, entryPt.z);
-            if (dEntry < 11.0) {
+            // CCW decreases atan2(z, x), so an upstream CCW vehicle has positive ccwDelta
+            const otherAngle = Math.atan2(other.z, other.x);
+            let ccwDelta = (otherAngle - entryAngle) % (Math.PI * 2);
+            if (ccwDelta < 0) ccwDelta += Math.PI * 2;
+
+            if (
+              distToYield < 16.0 &&
+              (ccwDelta > Math.PI * 2 - 0.35 || ccwDelta < 0.55) &&
+              distance2D(other.x, other.z, entryPt.x, entryPt.z) < 11.5
+            ) {
               threat = true;
               break;
             }
-            if (dEntry < 24.0) {
-              const fwd = forwardFromYaw(other.yaw);
-              const toEntryX = entryPt.x - other.x;
-              const toEntryZ = entryPt.z - other.z;
-              const dot = (fwd.x * toEntryX + fwd.z * toEntryZ) / Math.max(1e-3, dEntry);
-              const eta = dEntry / Math.max(3.5, other.speed);
-              if (dot > 0.05 && eta < yr.minTimeToYield) {
+            if (ccwDelta > 0 && ccwDelta < Math.PI * 1.15) {
+              const arcDist = ccwDelta * rOther;
+              const otherSpd = Math.max(other.speed, other.desiredSpeed * 0.85);
+              const eta = arcDist / otherSpd;
+              const requiredGap = yr.minTimeToYield - clamp(v.speed / 10.0, 0, 1) * 0.9;
+              if (eta >= vArrive - 1.1 && eta <= vArrive + requiredGap) {
                 threat = true;
                 break;
               }
             }
           }
           if (threat) {
-            const yGap = Math.max(0.05, distToYield - 0.5);
+            mustHoldBeforeYieldLine = true;
+            yieldLineMaxS = Math.min(yieldLineMaxS, yr.yieldAtS - v.length * 0.5 - 0.25);
+            const yGap = Math.max(0.05, distToYield - 0.55);
             const aYield = idmAccel(v.speed, v.desiredSpeed, yGap, 0, idmParams);
             if (aYield < minAccel) {
               minAccel = aYield;
@@ -499,19 +520,30 @@ export function createTrafficEngine(scenario, options = {}) {
       }
 
       // 4d. Local crossing/merge-entry conflict zones
+      const vYieldAtS = route.yieldRules[0]?.yieldAtS ?? null;
+      const vInRoundabout = vYieldAtS != null && v.s + v.length * 0.5 > vYieldAtS + 0.6;
       for (let c = 0; c < route.conflictsWith.length; c++) {
         const cz = route.conflictsWith[c];
         const frontS = v.s + v.length * 0.5;
         const distToConflict = cz.aStart - frontS;
         if (distToConflict > -0.5 && distToConflict < 24.0) {
           const otherRoute = compiledRoutes[cz.otherRouteIdx];
+          const otherYieldAtS = otherRoute.yieldRules[0]?.yieldAtS ?? null;
+          const otherIsEnteringHere = otherYieldAtS != null && cz.bStart - otherYieldAtS <= 10.0;
           const others = byRoute[cz.otherRouteIdx];
           let yieldConflict = false;
           for (let k = 0; k < others.length; k++) {
             const other = others[k];
             const otherFront = other.s + other.length * 0.5;
             const otherRear = other.s - other.length * 0.5;
-            if (otherFront >= cz.bStart - 3.0 && otherRear <= cz.bEnd + 2.0) {
+            if (otherYieldAtS != null && otherFront <= otherYieldAtS + 0.6) {
+              continue;
+            }
+            const inConflict =
+              vInRoundabout && otherIsEnteringHere
+                ? otherFront >= cz.bStart + 0.5 && otherRear <= cz.bEnd + 1.5
+                : otherFront >= cz.bStart - 3.0 && otherRear <= cz.bEnd + 2.0;
+            if (inConflict) {
               yieldConflict = true;
               break;
             }
@@ -523,6 +555,18 @@ export function createTrafficEngine(scenario, options = {}) {
             if (otherStoppedAtRed) continue;
             const otherDist = cz.bStart - otherFront;
             if (otherDist > 0 && otherDist < 20.0) {
+              if (vInRoundabout && otherIsEnteringHere) {
+                continue;
+              }
+              if (
+                vYieldAtS != null &&
+                !vInRoundabout &&
+                otherYieldAtS != null &&
+                otherFront > otherYieldAtS + 0.6
+              ) {
+                yieldConflict = true;
+                break;
+              }
               const vEta = Math.max(0, distToConflict) / Math.max(3.0, v.speed);
               const oEta = otherDist / Math.max(3.0, other.speed);
               if (
@@ -536,6 +580,10 @@ export function createTrafficEngine(scenario, options = {}) {
             }
           }
           if (yieldConflict) {
+            if (vYieldAtS != null && !vInRoundabout) {
+              mustHoldBeforeYieldLine = true;
+              yieldLineMaxS = Math.min(yieldLineMaxS, vYieldAtS - v.length * 0.5 - 0.35);
+            }
             const cGap = Math.max(0.05, distToConflict - 3.0);
             const aConf = idmAccel(v.speed, v.desiredSpeed, cGap, 0, idmParams);
             if (aConf < minAccel) {
@@ -587,6 +635,11 @@ export function createTrafficEngine(scenario, options = {}) {
           nextS = Math.max(v.s, maxAllowedS);
           if (nextS <= v.s + 1e-4) nextSpeed = 0;
         }
+      }
+
+      if (mustHoldBeforeYieldLine && v.s <= yieldLineMaxS + 0.05 && nextS > yieldLineMaxS) {
+        nextS = yieldLineMaxS;
+        if (nextS <= v.s + 1e-4) nextSpeed = 0;
       }
 
       // Hard OBB safety guard against ALL other AI vehicles
