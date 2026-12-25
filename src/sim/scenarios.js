@@ -23,7 +23,7 @@ export const SCENARIO_LIST = [
     id: 'right-on-red',
     title: 'Right on Red',
     subtitle: '4-Way Stoplight',
-    objective: 'Stop fully behind the stop bar, signal right (E), yield to Eastbound traffic, and turn right into the outer lane.',
+    objective: 'Stop fully behind the stop bar, signal right (E), yield to cross traffic & pedestrians, and turn right into the outer lane.',
     defaultSeed: 4201,
   },
   {
@@ -89,150 +89,207 @@ function rotPointsCCW90(pts, k) {
 // PRESET 1: RIGHT ON RED
 // ============================================================================
 function buildRightOnRedScenario() {
-  const halfW = LANE_WIDTH * 2; // 7.2 m (2 lanes per direction)
-  const stopDist = 9.8;
+  const nsHalfW = LANE_WIDTH * 2; // 7.2 m (4 lanes: SB -5.4/-1.8, NB +1.8/+5.4)
+  const ewHalfW = 9.0; // 9.0 m (5 lanes: WB -7.2/-3.6, center left-turn bay 0.0, EB +3.6/+7.2)
+  const stopDistNS = 13.8;
+  const stopDistEW = 12.0;
   const roadLen = 240;
 
   const asphaltRects = [
-    { x: 0, z: 0, width: halfW * 2, length: roadLen, yaw: 0 },
-    { x: 0, z: 0, width: roadLen, length: halfW * 2, yaw: 0 },
+    { x: 0, z: 0, width: nsHalfW * 2, length: roadLen, yaw: 0 },
+    { x: 0, z: 0, width: roadLen, length: ewHalfW * 2, yaw: 0 },
   ];
 
   const asphaltPolygons = [
-    cornerFilletPolygon(1, 1, halfW, halfW, 5.0),
-    cornerFilletPolygon(-1, 1, halfW, halfW, 5.0),
-    cornerFilletPolygon(1, -1, halfW, halfW, 5.0),
-    cornerFilletPolygon(-1, -1, halfW, halfW, 5.0),
+    cornerFilletPolygon(1, 1, nsHalfW, ewHalfW, 5.0),
+    cornerFilletPolygon(-1, 1, nsHalfW, ewHalfW, 5.0),
+    cornerFilletPolygon(1, -1, nsHalfW, ewHalfW, 5.0),
+    cornerFilletPolygon(-1, -1, nsHalfW, ewHalfW, 5.0),
   ];
 
   const lines = [
     // NS center double-yellow (north & south of intersection)
-    { type: 'double-yellow', points: [{ x: 0, z: -120 }, { x: 0, z: -stopDist }] },
-    { type: 'double-yellow', points: [{ x: 0, z: stopDist }, { x: 0, z: 120 }] },
-    // EW center double-yellow (west & east of intersection)
-    { type: 'double-yellow', points: [{ x: -120, z: 0 }, { x: -stopDist, z: 0 }] },
-    { type: 'double-yellow', points: [{ x: stopDist, z: 0 }, { x: 120, z: 0 }] },
-
+    { type: 'double-yellow', points: [{ x: 0, z: -120 }, { x: 0, z: -stopDistNS }] },
+    { type: 'double-yellow', points: [{ x: 0, z: stopDistNS }, { x: 0, z: 120 }] },
     // NS dashed lane dividers (±3.6)
-    { type: 'dashed-white', points: [{ x: 3.6, z: -120 }, { x: 3.6, z: -stopDist }], dashLength: 3.0, gapLength: 4.5 },
-    { type: 'dashed-white', points: [{ x: -3.6, z: -120 }, { x: -3.6, z: -stopDist }], dashLength: 3.0, gapLength: 4.5 },
-    { type: 'dashed-white', points: [{ x: 3.6, z: stopDist }, { x: 3.6, z: 120 }], dashLength: 3.0, gapLength: 4.5 },
-    { type: 'dashed-white', points: [{ x: -3.6, z: stopDist }, { x: -3.6, z: 120 }], dashLength: 3.0, gapLength: 4.5 },
+    { type: 'dashed-white', points: [{ x: 3.6, z: -120 }, { x: 3.6, z: -stopDistNS }], dashLength: 3.0, gapLength: 4.5 },
+    { type: 'dashed-white', points: [{ x: -3.6, z: -120 }, { x: -3.6, z: -stopDistNS }], dashLength: 3.0, gapLength: 4.5 },
+    { type: 'dashed-white', points: [{ x: 3.6, z: stopDistNS }, { x: 3.6, z: 120 }], dashLength: 3.0, gapLength: 4.5 },
+    { type: 'dashed-white', points: [{ x: -3.6, z: stopDistNS }, { x: -3.6, z: 120 }], dashLength: 3.0, gapLength: 4.5 },
 
-    // EW dashed lane dividers (±3.6)
-    { type: 'dashed-white', points: [{ x: -120, z: 3.6 }, { x: -stopDist, z: 3.6 }], dashLength: 3.0, gapLength: 4.5 },
-    { type: 'dashed-white', points: [{ x: -120, z: -3.6 }, { x: -stopDist, z: -3.6 }], dashLength: 3.0, gapLength: 4.5 },
-    { type: 'dashed-white', points: [{ x: stopDist, z: 3.6 }, { x: 120, z: 3.6 }], dashLength: 3.0, gapLength: 4.5 },
-    { type: 'dashed-white', points: [{ x: stopDist, z: -3.6 }, { x: 120, z: -3.6 }], dashLength: 3.0, gapLength: 4.5 },
+    // West approach (x < -stopDistEW): double-yellow at z = -1.8 separating WB from EB left-turn bay (z = 0.0)
+    { type: 'double-yellow', points: [{ x: -120, z: -1.8 }, { x: -stopDistEW, z: -1.8 }] },
+    { type: 'solid-white', points: [{ x: -50, z: 1.8 }, { x: -stopDistEW, z: 1.8 }] },
+    { type: 'dashed-white', points: [{ x: -120, z: 1.8 }, { x: -50, z: 1.8 }], dashLength: 3.0, gapLength: 4.5 },
+
+    // East approach (x > stopDistEW): double-yellow at z = +1.8 separating EB from WB left-turn bay (z = 0.0)
+    { type: 'double-yellow', points: [{ x: stopDistEW, z: 1.8 }, { x: 120, z: 1.8 }] },
+    { type: 'solid-white', points: [{ x: stopDistEW, z: -1.8 }, { x: 50, z: -1.8 }] },
+    { type: 'dashed-white', points: [{ x: 50, z: -1.8 }, { x: 120, z: -1.8 }], dashLength: 3.0, gapLength: 4.5 },
+
+    // EW through-lane dashed dividers (±5.4)
+    { type: 'dashed-white', points: [{ x: -120, z: 5.4 }, { x: -stopDistEW, z: 5.4 }], dashLength: 3.0, gapLength: 4.5 },
+    { type: 'dashed-white', points: [{ x: -120, z: -5.4 }, { x: -stopDistEW, z: -5.4 }], dashLength: 3.0, gapLength: 4.5 },
+    { type: 'dashed-white', points: [{ x: stopDistEW, z: 5.4 }, { x: 120, z: 5.4 }], dashLength: 3.0, gapLength: 4.5 },
+    { type: 'dashed-white', points: [{ x: stopDistEW, z: -5.4 }, { x: 120, z: -5.4 }], dashLength: 3.0, gapLength: 4.5 },
 
     // Solid white edge lines
-    { type: 'solid-white', points: [{ x: 7.05, z: -120 }, { x: 7.05, z: -12.2 }] },
-    { type: 'solid-white', points: [{ x: -7.05, z: -120 }, { x: -7.05, z: -12.2 }] },
-    { type: 'solid-white', points: [{ x: 7.05, z: 12.2 }, { x: 7.05, z: 120 }] },
-    { type: 'solid-white', points: [{ x: -7.05, z: 12.2 }, { x: -7.05, z: 120 }] },
-    { type: 'solid-white', points: [{ x: -120, z: 7.05 }, { x: -12.2, z: 7.05 }] },
-    { type: 'solid-white', points: [{ x: -120, z: -7.05 }, { x: -12.2, z: -7.05 }] },
-    { type: 'solid-white', points: [{ x: 12.2, z: 7.05 }, { x: 120, z: 7.05 }] },
-    { type: 'solid-white', points: [{ x: 12.2, z: -7.05 }, { x: 120, z: -7.05 }] },
+    { type: 'solid-white', points: [{ x: 7.05, z: -120 }, { x: 7.05, z: -14.0 }] },
+    { type: 'solid-white', points: [{ x: -7.05, z: -120 }, { x: -7.05, z: -14.0 }] },
+    { type: 'solid-white', points: [{ x: 7.05, z: 14.0 }, { x: 7.05, z: 120 }] },
+    { type: 'solid-white', points: [{ x: -7.05, z: 14.0 }, { x: -7.05, z: 120 }] },
+    { type: 'solid-white', points: [{ x: -120, z: 8.85 }, { x: -12.2, z: 8.85 }] },
+    { type: 'solid-white', points: [{ x: -120, z: -8.85 }, { x: -12.2, z: -8.85 }] },
+    { type: 'solid-white', points: [{ x: 12.2, z: 8.85 }, { x: 120, z: 8.85 }] },
+    { type: 'solid-white', points: [{ x: 12.2, z: -8.85 }, { x: 120, z: -8.85 }] },
 
-    // Stop bars
-    { type: 'stop-bar', points: [{ x: 0.2, z: stopDist }, { x: 7.0, z: stopDist }], width: 0.55 },
-    { type: 'stop-bar', points: [{ x: -7.0, z: -stopDist }, { x: -0.2, z: -stopDist }], width: 0.55 },
-    { type: 'stop-bar', points: [{ x: -stopDist, z: 0.2 }, { x: -stopDist, z: 7.0 }], width: 0.55 },
-    { type: 'stop-bar', points: [{ x: stopDist, z: -7.0 }, { x: stopDist, z: -0.2 }], width: 0.55 },
+    // Stop bars behind crosswalks
+    { type: 'stop-bar', points: [{ x: 0.2, z: stopDistNS }, { x: 7.0, z: stopDistNS }], width: 0.55 },
+    { type: 'stop-bar', points: [{ x: -7.0, z: -stopDistNS }, { x: -0.2, z: -stopDistNS }], width: 0.55 },
+    { type: 'stop-bar', points: [{ x: -stopDistEW, z: -1.6 }, { x: -stopDistEW, z: 8.8 }], width: 0.55 },
+    { type: 'stop-bar', points: [{ x: stopDistEW, z: -8.8 }, { x: stopDistEW, z: 1.6 }], width: 0.55 },
+  ];
+
+  const crosswalks = [
+    { id: 'cw-south', x0: -8.0, z0: 11.2, x1: 8.0, z1: 11.2, width: 2.4 },
+    { id: 'cw-north', x0: -8.0, z0: -11.2, x1: 8.0, z1: -11.2, width: 2.4 },
+    { id: 'cw-east', x0: 9.4, z0: -9.8, x1: 9.4, z1: 9.8, width: 2.4 },
+    { id: 'cw-west', x0: -9.4, z0: -9.8, x1: -9.4, z1: 9.8, width: 2.4 },
   ];
 
   const arrows = [
-    { x: 5.4, z: 15.0, yaw: 0, kind: 'straight-right' },
-    { x: 1.8, z: 15.0, yaw: 0, kind: 'straight' },
-    { x: -5.4, z: -15.0, yaw: Math.PI, kind: 'straight-right' },
-    { x: -1.8, z: -15.0, yaw: Math.PI, kind: 'straight' },
-    { x: -15.0, z: 5.4, yaw: -Math.PI / 2, kind: 'straight-right' },
-    { x: -15.0, z: 1.8, yaw: -Math.PI / 2, kind: 'straight' },
-    { x: 15.0, z: -5.4, yaw: Math.PI / 2, kind: 'straight-right' },
-    { x: 15.0, z: -1.8, yaw: Math.PI / 2, kind: 'straight' },
+    { x: 5.4, z: 16.5, yaw: 0, kind: 'straight-right' },
+    { x: 1.8, z: 16.5, yaw: 0, kind: 'straight' },
+    { x: -5.4, z: -16.5, yaw: Math.PI, kind: 'straight-right' },
+    { x: -1.8, z: -16.5, yaw: Math.PI, kind: 'straight' },
+    { x: -15.5, z: 7.2, yaw: -Math.PI / 2, kind: 'straight-right' },
+    { x: -15.5, z: 3.6, yaw: -Math.PI / 2, kind: 'straight' },
+    { x: -15.5, z: 0.0, yaw: -Math.PI / 2, kind: 'left' },
+    { x: -28.0, z: 0.0, yaw: -Math.PI / 2, kind: 'left' },
+    { x: 15.5, z: -7.2, yaw: Math.PI / 2, kind: 'straight-right' },
+    { x: 15.5, z: -3.6, yaw: Math.PI / 2, kind: 'straight' },
+    { x: 15.5, z: 0.0, yaw: Math.PI / 2, kind: 'left' },
+    { x: 28.0, z: 0.0, yaw: Math.PI / 2, kind: 'left' },
   ];
 
   const trafficLights = {
-    cycleLength: 36,
+    cycleLength: 55.0,
+    getInitialOffset(seed) {
+      const s = seed >>> 0;
+      if (s === 4201) return 12.5; // Default seed starts with EW green + PED_EW walk
+      const bucket = s % 5;
+      if (bucket === 0 || bucket === 1) return 0.0; // Protected EW left arrow active immediately
+      if (bucket === 2) return 3.5; // Midway through protected EW left arrow
+      return 12.5; // EW through green + walk
+    },
     phases: [
-      { duration: 16.0, groups: { EW: 'green', NS: 'red' } },
-      { duration: 3.0, groups: { EW: 'yellow', NS: 'red' } },
-      { duration: 1.0, groups: { EW: 'red', NS: 'red' } },
-      { duration: 12.0, groups: { EW: 'red', NS: 'green' } },
-      { duration: 3.0, groups: { EW: 'red', NS: 'yellow' } },
-      { duration: 1.0, groups: { EW: 'red', NS: 'red' } },
+      { duration: 8.5, groups: { EW_LEFT: 'green', EW: 'red', NS: 'red', PED_EW: 'dont-walk', PED_NS: 'dont-walk' } },
+      { duration: 2.5, groups: { EW_LEFT: 'yellow', EW: 'red', NS: 'red', PED_EW: 'dont-walk', PED_NS: 'dont-walk' } },
+      { duration: 1.5, groups: { EW_LEFT: 'red', EW: 'red', NS: 'red', PED_EW: 'dont-walk', PED_NS: 'dont-walk' } },
+      { duration: 8.0, groups: { EW_LEFT: 'red', EW: 'green', NS: 'red', PED_EW: 'walk', PED_NS: 'dont-walk' } },
+      { duration: 9.0, groups: { EW_LEFT: 'red', EW: 'green', NS: 'red', PED_EW: 'flashing-dont-walk', PED_NS: 'dont-walk' } },
+      { duration: 3.0, groups: { EW_LEFT: 'red', EW: 'yellow', NS: 'red', PED_EW: 'dont-walk', PED_NS: 'dont-walk' } },
+      { duration: 1.5, groups: { EW_LEFT: 'red', EW: 'red', NS: 'red', PED_EW: 'dont-walk', PED_NS: 'dont-walk' } },
+      { duration: 7.0, groups: { EW_LEFT: 'red', EW: 'red', NS: 'green', PED_EW: 'dont-walk', PED_NS: 'walk' } },
+      { duration: 9.0, groups: { EW_LEFT: 'red', EW: 'red', NS: 'green', PED_EW: 'dont-walk', PED_NS: 'flashing-dont-walk' } },
+      { duration: 3.0, groups: { EW_LEFT: 'red', EW: 'red', NS: 'yellow', PED_EW: 'dont-walk', PED_NS: 'dont-walk' } },
+      { duration: 2.0, groups: { EW_LEFT: 'red', EW: 'red', NS: 'red', PED_EW: 'dont-walk', PED_NS: 'dont-walk' } },
     ],
     fixtures: [
       {
         id: 'ns-nb-far',
         group: 'NS',
-        polePos: { x: 9.2, z: -9.2 },
-        armEnd: { x: 1.0, z: -9.2 },
+        polePos: { x: 9.4, z: -12.2 },
+        armEnd: { x: 0.8, z: -12.2 },
         heads: [
-          { x: 5.4, z: -9.2, y: 5.6, facingYaw: Math.PI },
-          { x: 1.8, z: -9.2, y: 5.6, facingYaw: Math.PI },
+          { x: 5.4, z: -12.2, y: 5.6, facingYaw: Math.PI, type: 'ball-3', group: 'NS' },
+          { x: 1.8, z: -12.2, y: 5.6, facingYaw: Math.PI, type: 'ball-3', group: 'NS' },
         ],
       },
       {
         id: 'ns-sb-far',
         group: 'NS',
-        polePos: { x: -9.2, z: 9.2 },
-        armEnd: { x: -1.0, z: 9.2 },
+        polePos: { x: -9.4, z: 12.2 },
+        armEnd: { x: -0.8, z: 12.2 },
         heads: [
-          { x: -5.4, z: 9.2, y: 5.6, facingYaw: 0 },
-          { x: -1.8, z: 9.2, y: 5.6, facingYaw: 0 },
+          { x: -5.4, z: 12.2, y: 5.6, facingYaw: 0, type: 'ball-3', group: 'NS' },
+          { x: -1.8, z: 12.2, y: 5.6, facingYaw: 0, type: 'ball-3', group: 'NS' },
         ],
       },
       {
         id: 'ew-eb-far',
         group: 'EW',
-        polePos: { x: 9.2, z: 9.2 },
-        armEnd: { x: 9.2, z: 1.0 },
+        polePos: { x: 10.8, z: 12.0 },
+        armEnd: { x: 10.8, z: -1.0 },
         heads: [
-          { x: 9.2, z: 5.4, y: 5.6, facingYaw: Math.PI / 2 },
-          { x: 9.2, z: 1.8, y: 5.6, facingYaw: Math.PI / 2 },
+          { x: 10.8, z: 7.2, y: 5.6, facingYaw: Math.PI / 2, type: 'ball-3', group: 'EW' },
+          { x: 10.8, z: 3.6, y: 5.6, facingYaw: Math.PI / 2, type: 'ball-3', group: 'EW' },
+          { x: 10.8, z: 0.0, y: 5.6, facingYaw: Math.PI / 2, type: 'left-arrow-3', group: 'EW_LEFT' },
         ],
       },
       {
         id: 'ew-wb-far',
         group: 'EW',
-        polePos: { x: -9.2, z: -9.2 },
-        armEnd: { x: -9.2, z: -1.0 },
+        polePos: { x: -10.8, z: -12.0 },
+        armEnd: { x: -10.8, z: 1.0 },
         heads: [
-          { x: -9.2, z: -5.4, y: 5.6, facingYaw: -Math.PI / 2 },
-          { x: -9.2, z: -1.8, y: 5.6, facingYaw: -Math.PI / 2 },
+          { x: -10.8, z: -7.2, y: 5.6, facingYaw: -Math.PI / 2, type: 'ball-3', group: 'EW' },
+          { x: -10.8, z: -3.6, y: 5.6, facingYaw: -Math.PI / 2, type: 'ball-3', group: 'EW' },
+          { x: -10.8, z: 0.0, y: 5.6, facingYaw: -Math.PI / 2, type: 'left-arrow-3', group: 'EW_LEFT' },
         ],
       },
+    ],
+    pedestrianFixtures: [
+      { id: 'ped-se-ew', group: 'PED_EW', x: 10.2, z: 11.8, y: 2.6, facingYaw: Math.PI / 2 },
+      { id: 'ped-se-ns', group: 'PED_NS', x: 10.4, z: 11.6, y: 2.6, facingYaw: 0 },
+      { id: 'ped-sw-ew', group: 'PED_EW', x: -10.2, z: 11.8, y: 2.6, facingYaw: -Math.PI / 2 },
+      { id: 'ped-sw-ns', group: 'PED_NS', x: -10.4, z: 11.6, y: 2.6, facingYaw: 0 },
+      { id: 'ped-ne-ew', group: 'PED_EW', x: 10.2, z: -11.8, y: 2.6, facingYaw: Math.PI / 2 },
+      { id: 'ped-ne-ns', group: 'PED_NS', x: 10.4, z: -11.6, y: 2.6, facingYaw: Math.PI },
+      { id: 'ped-nw-ew', group: 'PED_EW', x: -10.2, z: -11.8, y: 2.6, facingYaw: -Math.PI / 2 },
+      { id: 'ped-nw-ns', group: 'PED_NS', x: -10.4, z: -11.6, y: 2.6, facingYaw: Math.PI },
     ],
   };
 
   // EB outer right turn onto SB outer (-5.4, +Z)
   const ebRightTurnPts = joinSegments([
-    linePoints(-115, 5.4, -12.2, 5.4, 2.0),
-    arcPoints(-12.2, 12.2, 6.8, -Math.PI / 2, 0, 0.5),
-    linePoints(-5.4, 12.2, -5.4, 115, 2.0),
+    linePoints(-115, 7.2, -12.2, 7.2, 2.0),
+    arcPoints(-12.2, 14.0, 6.8, -Math.PI / 2, 0, 0.5),
+    linePoints(-5.4, 14.0, -5.4, 115, 2.0),
+  ]);
+
+  // Protected left turns from center bays (z = 0.0)
+  const ebLeftTurnPts = joinSegments([
+    linePoints(-115, 0.0, -12.0, 0.0, 2.0),
+    arcPoints(-12.0, -13.8, 13.8, Math.PI / 2, 0, 0.5),
+    linePoints(1.8, -13.8, 1.8, -115, 2.0),
+  ]);
+
+  const wbLeftTurnPts = joinSegments([
+    linePoints(115, 0.0, 12.0, 0.0, 2.0),
+    arcPoints(12.0, 13.8, 13.8, -Math.PI / 2, -Math.PI, 0.5),
+    linePoints(-1.8, 13.8, -1.8, 115, 2.0),
   ]);
 
   const aiRoutes = [
     {
       id: 'eb-outer-thru',
-      points: linePoints(-115, 5.4, 115, 5.4, 2.0),
+      points: linePoints(-115, 7.2, 115, 7.2, 2.0),
       speedLimitMps: 15.6, // ~35 mph
       spawnWeight: 3.2,
       lightGroup: 'EW',
-      stopLineS: 115 - stopDist,
+      stopLineS: 115 - stopDistEW,
       gapGroup: 'eb-cross',
       priority: 10,
       signalWindows: [],
     },
     {
       id: 'eb-inner-thru',
-      points: linePoints(-115, 1.8, 115, 1.8, 2.0),
+      points: linePoints(-115, 3.6, 115, 3.6, 2.0),
       speedLimitMps: 16.0,
       spawnWeight: 2.4,
       lightGroup: 'EW',
-      stopLineS: 115 - stopDist,
+      stopLineS: 115 - stopDistEW,
       gapGroup: 'eb-cross',
       priority: 10,
       signalWindows: [],
@@ -243,28 +300,48 @@ function buildRightOnRedScenario() {
       speedLimitMps: 13.0,
       spawnWeight: 1.0,
       lightGroup: 'EW',
-      stopLineS: 115 - stopDist,
+      stopLineS: 115 - stopDistEW,
       gapGroup: 'eb-cross',
       priority: 7,
       signalWindows: [{ startS: 78, endS: 116, side: 'right' }],
     },
     {
+      id: 'eb-left-turn',
+      points: ebLeftTurnPts,
+      speedLimitMps: 13.4,
+      spawnWeight: 1.8,
+      lightGroup: 'EW_LEFT',
+      stopLineS: 115 - stopDistEW,
+      priority: 10,
+      signalWindows: [{ startS: 74, endS: 122, side: 'left' }],
+    },
+    {
+      id: 'wb-left-turn',
+      points: wbLeftTurnPts,
+      speedLimitMps: 13.4,
+      spawnWeight: 1.6,
+      lightGroup: 'EW_LEFT',
+      stopLineS: 115 - stopDistEW,
+      priority: 10,
+      signalWindows: [{ startS: 74, endS: 122, side: 'left' }],
+    },
+    {
       id: 'wb-outer-thru',
-      points: linePoints(115, -5.4, -115, -5.4, 2.0),
+      points: linePoints(115, -7.2, -115, -7.2, 2.0),
       speedLimitMps: 15.6,
       spawnWeight: 1.8,
       lightGroup: 'EW',
-      stopLineS: 115 - stopDist,
+      stopLineS: 115 - stopDistEW,
       priority: 10,
       signalWindows: [],
     },
     {
       id: 'wb-inner-thru',
-      points: linePoints(115, -1.8, -115, -1.8, 2.0),
+      points: linePoints(115, -3.6, -115, -3.6, 2.0),
       speedLimitMps: 16.0,
       spawnWeight: 1.5,
       lightGroup: 'EW',
-      stopLineS: 115 - stopDist,
+      stopLineS: 115 - stopDistEW,
       priority: 10,
       signalWindows: [],
     },
@@ -274,8 +351,8 @@ function buildRightOnRedScenario() {
       speedLimitMps: 15.0,
       spawnWeight: 1.2,
       lightGroup: 'NS',
-      stopLineS: 115 - stopDist,
-      priority: 9,
+      stopLineS: 115 - stopDistNS,
+      priority: 10,
       signalWindows: [],
     },
     {
@@ -284,8 +361,8 @@ function buildRightOnRedScenario() {
       speedLimitMps: 15.0,
       spawnWeight: 1.0,
       lightGroup: 'NS',
-      stopLineS: 115 - stopDist,
-      priority: 9,
+      stopLineS: 115 - stopDistNS,
+      priority: 10,
       signalWindows: [],
     },
     {
@@ -294,23 +371,34 @@ function buildRightOnRedScenario() {
       speedLimitMps: 15.0,
       spawnWeight: 1.0,
       lightGroup: 'NS',
-      stopLineS: 115 - stopDist,
-      priority: 9,
+      stopLineS: 115 - stopDistNS,
+      priority: 10,
       signalWindows: [],
     },
   ];
 
+  const pedestrianCrossings = [
+    { id: 'ror-s-ew', pedGroup: 'PED_EW', start: { x: -9.5, z: 11.2 }, end: { x: 9.5, z: 11.2 }, approachStart: { x: -14.0, z: 11.2 }, exitEnd: { x: 14.0, z: 11.2 }, width: 1.8 },
+    { id: 'ror-s-we', pedGroup: 'PED_EW', start: { x: 9.5, z: 11.2 }, end: { x: -9.5, z: 11.2 }, approachStart: { x: 14.0, z: 11.2 }, exitEnd: { x: -14.0, z: 11.2 }, width: 1.8 },
+    { id: 'ror-n-ew', pedGroup: 'PED_EW', start: { x: -9.5, z: -11.2 }, end: { x: 9.5, z: -11.2 }, approachStart: { x: -14.0, z: -11.2 }, exitEnd: { x: 14.0, z: -11.2 }, width: 1.8 },
+    { id: 'ror-n-we', pedGroup: 'PED_EW', start: { x: 9.5, z: -11.2 }, end: { x: -9.5, z: -11.2 }, approachStart: { x: 14.0, z: -11.2 }, exitEnd: { x: -14.0, z: -11.2 }, width: 1.8 },
+    { id: 'ror-e-ns', pedGroup: 'PED_NS', start: { x: 9.4, z: -11.3 }, end: { x: 9.4, z: 11.3 }, approachStart: { x: 9.4, z: -15.8 }, exitEnd: { x: 9.4, z: 15.8 }, width: 1.8 },
+    { id: 'ror-e-sn', pedGroup: 'PED_NS', start: { x: 9.4, z: 11.3 }, end: { x: 9.4, z: -11.3 }, approachStart: { x: 9.4, z: 15.8 }, exitEnd: { x: 9.4, z: -15.8 }, width: 1.8 },
+    { id: 'ror-w-ns', pedGroup: 'PED_NS', start: { x: -9.4, z: -11.3 }, end: { x: -9.4, z: 11.3 }, approachStart: { x: -9.4, z: -15.8 }, exitEnd: { x: -9.4, z: 15.8 }, width: 1.8 },
+    { id: 'ror-w-sn', pedGroup: 'PED_NS', start: { x: -9.4, z: 11.3 }, end: { x: -9.4, z: -11.3 }, approachStart: { x: -9.4, z: 15.8 }, exitEnd: { x: -9.4, z: -15.8 }, width: 1.8 },
+  ];
+
   const targetZone = {
-    x: 32.0,
-    z: 5.4,
+    x: 34.0,
+    z: 7.2,
     width: 4.2,
     length: 11.0,
     yaw: -Math.PI / 2,
     headingTolerance: 0.35,
     chevrons: [
-      { x: 28.5, z: 5.4, yaw: -Math.PI / 2 },
-      { x: 32.0, z: 5.4, yaw: -Math.PI / 2 },
-      { x: 35.5, z: 5.4, yaw: -Math.PI / 2 },
+      { x: 30.5, z: 7.2, yaw: -Math.PI / 2 },
+      { x: 34.0, z: 7.2, yaw: -Math.PI / 2 },
+      { x: 37.5, z: 7.2, yaw: -Math.PI / 2 },
     ],
   };
 
@@ -318,6 +406,7 @@ function buildRightOnRedScenario() {
     let stoppedAtStopBar = false;
     let enteredIntersection = false;
     let enteredOnRed = false;
+    let enteredDuringProtectedLeft = false;
     let usedRightSignal = false;
 
     return {
@@ -325,34 +414,46 @@ function buildRightOnRedScenario() {
         const speedMph = Math.abs(playerState.speed) * MPS_TO_MPH;
         const frontZ = playerState.z - 2.25;
 
-        // Check full stop behind / near stop bar (z = 9.8)
-        if (!enteredIntersection && playerState.z <= 19.0 && frontZ >= stopDist - 1.0) {
+        // Check full stop behind / near stop bar (z = 13.8)
+        if (!enteredIntersection && playerState.z <= 22.5 && frontZ >= stopDistNS - 1.0) {
           if (speedMph < 0.5) {
             stoppedAtStopBar = true;
           }
         }
 
         // Track right signal usage before clearing into EB lane
-        if (playerState.signal === 'right' && playerState.x < 18.0) {
+        if (playerState.signal === 'right' && playerState.x < 20.0) {
           usedRightSignal = true;
         }
 
         // Detect crossing stop bar into intersection
-        if (!enteredIntersection && frontZ < stopDist - 0.15) {
+        if (!enteredIntersection && frontZ < stopDistNS - 0.15) {
           enteredIntersection = true;
           if (lightStates.NS === 'red') {
             enteredOnRed = true;
           }
+          if (lightStates.EW_LEFT === 'green') {
+            enteredDuringProtectedLeft = true;
+          }
         }
       },
 
-      finalize(outcome) {
+      finalize(outcome, collisionTarget = null) {
         const stopPassed = !enteredOnRed || stoppedAtStopBar;
         const stopDetail = enteredOnRed
           ? stoppedAtStopBar
-            ? 'Came to a full stop (< 0.5 mph) behind the stop bar before turning on red.'
+            ? enteredDuringProtectedLeft
+              ? 'Stopped behind the stop bar and turned legally during the protected cross-street left arrow.'
+              : 'Came to a full stop (< 0.5 mph) behind the stop bar before turning on red.'
             : 'Rolling stop on red — must come to a full stop (< 0.5 mph) before entering.'
           : 'Entered on green signal.';
+
+        const noCollision = outcome !== 'collided';
+        const collisionDetail = noCollision
+          ? 'Yielded safely to cross traffic and pedestrians.'
+          : collisionTarget === 'pedestrian'
+            ? 'Collided with a pedestrian in the crosswalk.'
+            : 'Collided with another vehicle.';
 
         return [
           {
@@ -368,12 +469,9 @@ function buildRightOnRedScenario() {
               : 'Did not signal right (E) before turning.',
           },
           {
-            label: 'Safe gap & no collision',
-            passed: outcome !== 'collided',
-            detail:
-              outcome !== 'collided'
-                ? 'Yielded safely to Eastbound cross traffic.'
-                : 'Collided with another vehicle.',
+            label: 'Safe gap & yielded to traffic/pedestrians',
+            passed: noCollision,
+            detail: collisionDetail,
           },
         ];
       },
@@ -383,9 +481,13 @@ function buildRightOnRedScenario() {
         if (!enteredIntersection && !stoppedAtStopBar) {
           hints.push('Stop completely (< 0.5 mph) behind the stop bar.');
         } else if (!enteredIntersection) {
-          hints.push(usedRightSignal ? 'Wait for a safe gap in Eastbound traffic, then turn right.' : 'Signal right (E) and wait for a safe gap.');
+          hints.push(
+            usedRightSignal
+              ? 'Check cross traffic, signals, and crosswalk pedestrians, then turn right.'
+              : 'Signal right (E) and check cross traffic & pedestrians.'
+          );
         } else {
-          hints.push('Merge into the Eastbound outer lane target zone.');
+          hints.push('Yield to any pedestrians in the East crosswalk and merge into the outer lane.');
         }
         return hints;
       },
@@ -399,7 +501,7 @@ function buildRightOnRedScenario() {
     objective: SCENARIO_LIST[0].objective,
     defaultSeed: 4201,
     prewarmSeconds: 14,
-    playerSpawn: { x: 5.4, z: 20.0, yaw: 0 },
+    playerSpawn: { x: 5.4, z: 23.0, yaw: 0 },
     targetZone,
     trafficLights,
     roadSpec: {
@@ -408,11 +510,13 @@ function buildRightOnRedScenario() {
       asphaltRings: [],
       islands: [],
       lines,
+      crosswalks,
       arrows,
       yieldLines: [],
       goreChevrons: [],
     },
     aiRoutes,
+    pedestrianCrossings,
     createRuleTracker,
   };
 }
@@ -423,8 +527,8 @@ function buildRightOnRedScenario() {
 function buildUnprotectedLeftScenario() {
   const nsHalfW = 9.0; // 5 lanes: SB (-7.2, -3.6), center left-turn bay (0.0), NB (+3.6, +7.2)
   const ewHalfW = 7.2; // 4 lanes: WB (-5.4, -1.8), EB (+1.8, +5.4)
-  const stopDistNS = 9.8;
-  const stopDistEW = 11.8;
+  const stopDistNS = 12.0;
+  const stopDistEW = 13.8;
   const roadLen = 250;
 
   const asphaltRects = [
@@ -474,78 +578,100 @@ function buildUnprotectedLeftScenario() {
     { type: 'solid-white', points: [{ x: 14.0, z: 7.05 }, { x: 125, z: 7.05 }] },
     { type: 'solid-white', points: [{ x: 14.0, z: -7.05 }, { x: 125, z: -7.05 }] },
 
-    // Stop bars
+    // Stop bars behind crosswalks
     { type: 'stop-bar', points: [{ x: -1.6, z: stopDistNS }, { x: 8.8, z: stopDistNS }], width: 0.55 },
     { type: 'stop-bar', points: [{ x: -8.8, z: -stopDistNS }, { x: -2.0, z: -stopDistNS }], width: 0.55 },
     { type: 'stop-bar', points: [{ x: -stopDistEW, z: 0.2 }, { x: -stopDistEW, z: 7.0 }], width: 0.55 },
     { type: 'stop-bar', points: [{ x: stopDistEW, z: -7.0 }, { x: stopDistEW, z: -0.2 }], width: 0.55 },
   ];
 
+  const crosswalks = [
+    { id: 'ul-cw-south', x0: -9.8, z0: 9.4, x1: 9.8, z1: 9.4, width: 2.4 },
+    { id: 'ul-cw-north', x0: -9.8, z0: -9.4, x1: 9.8, z1: -9.4, width: 2.4 },
+    { id: 'ul-cw-east', x0: 11.2, z0: -8.0, x1: 11.2, z1: 8.0, width: 2.4 },
+    { id: 'ul-cw-west', x0: -11.2, z0: -8.0, x1: -11.2, z1: 8.0, width: 2.4 },
+  ];
+
   const arrows = [
-    { x: 0.0, z: 14.5, yaw: 0, kind: 'left' },
-    { x: 0.0, z: 28.0, yaw: 0, kind: 'left' },
-    { x: 3.6, z: 14.5, yaw: 0, kind: 'straight' },
-    { x: 7.2, z: 14.5, yaw: 0, kind: 'straight-right' },
-    { x: -3.6, z: -14.5, yaw: Math.PI, kind: 'straight' },
-    { x: -7.2, z: -14.5, yaw: Math.PI, kind: 'straight-right' },
-    { x: -16.5, z: 5.4, yaw: -Math.PI / 2, kind: 'straight-right' },
-    { x: -16.5, z: 1.8, yaw: -Math.PI / 2, kind: 'straight' },
-    { x: 16.5, z: -5.4, yaw: Math.PI / 2, kind: 'straight-right' },
-    { x: 16.5, z: -1.8, yaw: Math.PI / 2, kind: 'straight' },
+    { x: 0.0, z: 15.5, yaw: 0, kind: 'left' },
+    { x: 0.0, z: 29.0, yaw: 0, kind: 'left' },
+    { x: 3.6, z: 15.5, yaw: 0, kind: 'straight' },
+    { x: 7.2, z: 15.5, yaw: 0, kind: 'straight-right' },
+    { x: -3.6, z: -15.5, yaw: Math.PI, kind: 'straight' },
+    { x: -7.2, z: -15.5, yaw: Math.PI, kind: 'straight-right' },
+    { x: -17.0, z: 5.4, yaw: -Math.PI / 2, kind: 'straight-right' },
+    { x: -17.0, z: 1.8, yaw: -Math.PI / 2, kind: 'straight' },
+    { x: 17.0, z: -5.4, yaw: Math.PI / 2, kind: 'straight-right' },
+    { x: 17.0, z: -1.8, yaw: Math.PI / 2, kind: 'straight' },
   ];
 
   const trafficLights = {
-    cycleLength: 37.5,
+    cycleLength: 53.5,
     phases: [
-      { duration: 18.0, groups: { NS: 'green', EW: 'red' } },
-      { duration: 3.5, groups: { NS: 'yellow', EW: 'red' } },
-      { duration: 1.0, groups: { NS: 'red', EW: 'red' } },
-      { duration: 11.0, groups: { NS: 'red', EW: 'green' } },
-      { duration: 3.0, groups: { NS: 'red', EW: 'yellow' } },
-      { duration: 1.0, groups: { NS: 'red', EW: 'red' } },
+      { duration: 10.0, groups: { NS: 'green', NS_LEFT: 'permissive', EW: 'red', PED_NS: 'walk', PED_EW: 'dont-walk' } },
+      { duration: 9.0, groups: { NS: 'green', NS_LEFT: 'permissive', EW: 'red', PED_NS: 'flashing-dont-walk', PED_EW: 'dont-walk' } },
+      { duration: 3.0, groups: { NS: 'yellow', NS_LEFT: 'yellow', EW: 'red', PED_NS: 'dont-walk', PED_EW: 'dont-walk' } },
+      { duration: 1.0, groups: { NS: 'red', NS_LEFT: 'red', EW: 'red', PED_NS: 'dont-walk', PED_EW: 'dont-walk' } },
+      { duration: 7.5, groups: { NS: 'red', NS_LEFT: 'red', EW: 'green', PED_NS: 'dont-walk', PED_EW: 'walk' } },
+      { duration: 9.0, groups: { NS: 'red', NS_LEFT: 'red', EW: 'green', PED_NS: 'dont-walk', PED_EW: 'flashing-dont-walk' } },
+      { duration: 3.0, groups: { NS: 'red', NS_LEFT: 'red', EW: 'yellow', PED_NS: 'dont-walk', PED_EW: 'dont-walk' } },
+      { duration: 1.0, groups: { NS: 'red', NS_LEFT: 'red', EW: 'red', PED_NS: 'dont-walk', PED_EW: 'dont-walk' } },
+      { duration: 6.5, groups: { NS: 'red', NS_LEFT: 'green', EW: 'red', PED_NS: 'dont-walk', PED_EW: 'dont-walk' } },
+      { duration: 2.5, groups: { NS: 'red', NS_LEFT: 'yellow', EW: 'red', PED_NS: 'dont-walk', PED_EW: 'dont-walk' } },
+      { duration: 1.0, groups: { NS: 'red', NS_LEFT: 'red', EW: 'red', PED_NS: 'dont-walk', PED_EW: 'dont-walk' } },
     ],
     fixtures: [
       {
         id: 'ns-nb-far',
         group: 'NS',
-        polePos: { x: 10.8, z: -9.2 },
-        armEnd: { x: -1.2, z: -9.2 },
+        polePos: { x: 12.0, z: -12.2 },
+        armEnd: { x: -1.4, z: -12.2 },
         heads: [
-          { x: 0.0, z: -9.2, y: 5.6, facingYaw: Math.PI },
-          { x: 3.6, z: -9.2, y: 5.6, facingYaw: Math.PI },
-          { x: 7.2, z: -9.2, y: 5.6, facingYaw: Math.PI },
+          { x: 0.0, z: -12.2, y: 5.7, facingYaw: Math.PI, type: 'left-protected-permissive', group: 'NS', leftGroup: 'NS_LEFT' },
+          { x: 3.6, z: -12.2, y: 5.6, facingYaw: Math.PI, type: 'ball-3', group: 'NS' },
+          { x: 7.2, z: -12.2, y: 5.6, facingYaw: Math.PI, type: 'ball-3', group: 'NS' },
         ],
       },
       {
         id: 'ns-sb-far',
         group: 'NS',
-        polePos: { x: -10.8, z: 9.2 },
-        armEnd: { x: -2.2, z: 9.2 },
+        polePos: { x: -12.0, z: 12.2 },
+        armEnd: { x: -2.2, z: 12.2 },
         heads: [
-          { x: -3.6, z: 9.2, y: 5.6, facingYaw: 0 },
-          { x: -7.2, z: 9.2, y: 5.6, facingYaw: 0 },
+          { x: -3.6, z: 12.2, y: 5.6, facingYaw: 0, type: 'ball-3', group: 'NS' },
+          { x: -7.2, z: 12.2, y: 5.6, facingYaw: 0, type: 'ball-3', group: 'NS' },
         ],
       },
       {
         id: 'ew-eb-far',
         group: 'EW',
-        polePos: { x: 10.8, z: 9.2 },
-        armEnd: { x: 10.8, z: 1.0 },
+        polePos: { x: 12.2, z: 9.4 },
+        armEnd: { x: 12.2, z: 1.0 },
         heads: [
-          { x: 10.8, z: 5.4, y: 5.6, facingYaw: Math.PI / 2 },
-          { x: 10.8, z: 1.8, y: 5.6, facingYaw: Math.PI / 2 },
+          { x: 12.2, z: 5.4, y: 5.6, facingYaw: Math.PI / 2, type: 'ball-3', group: 'EW' },
+          { x: 12.2, z: 1.8, y: 5.6, facingYaw: Math.PI / 2, type: 'ball-3', group: 'EW' },
         ],
       },
       {
         id: 'ew-wb-far',
         group: 'EW',
-        polePos: { x: -10.8, z: -9.2 },
-        armEnd: { x: -10.8, z: -1.0 },
+        polePos: { x: -12.2, z: -9.4 },
+        armEnd: { x: -12.2, z: -1.0 },
         heads: [
-          { x: -10.8, z: -5.4, y: 5.6, facingYaw: -Math.PI / 2 },
-          { x: -10.8, z: -1.8, y: 5.6, facingYaw: -Math.PI / 2 },
+          { x: -12.2, z: -5.4, y: 5.6, facingYaw: -Math.PI / 2, type: 'ball-3', group: 'EW' },
+          { x: -12.2, z: -1.8, y: 5.6, facingYaw: -Math.PI / 2, type: 'ball-3', group: 'EW' },
         ],
       },
+    ],
+    pedestrianFixtures: [
+      { id: 'ul-ped-se-ew', group: 'PED_EW', x: 11.8, z: 10.2, y: 2.6, facingYaw: Math.PI / 2 },
+      { id: 'ul-ped-se-ns', group: 'PED_NS', x: 11.6, z: 10.4, y: 2.6, facingYaw: 0 },
+      { id: 'ul-ped-sw-ew', group: 'PED_EW', x: -11.8, z: 10.2, y: 2.6, facingYaw: -Math.PI / 2 },
+      { id: 'ul-ped-sw-ns', group: 'PED_NS', x: -11.6, z: 10.4, y: 2.6, facingYaw: 0 },
+      { id: 'ul-ped-ne-ew', group: 'PED_EW', x: 11.8, z: -10.2, y: 2.6, facingYaw: Math.PI / 2 },
+      { id: 'ul-ped-ne-ns', group: 'PED_NS', x: 11.6, z: -10.4, y: 2.6, facingYaw: Math.PI },
+      { id: 'ul-ped-nw-ew', group: 'PED_EW', x: -11.8, z: -10.2, y: 2.6, facingYaw: -Math.PI / 2 },
+      { id: 'ul-ped-nw-ns', group: 'PED_NS', x: -11.6, z: -10.4, y: 2.6, facingYaw: Math.PI },
     ],
   };
 
@@ -641,6 +767,17 @@ function buildUnprotectedLeftScenario() {
     },
   ];
 
+  const pedestrianCrossings = [
+    { id: 'ul-s-ew', pedGroup: 'PED_EW', start: { x: -11.3, z: 9.4 }, end: { x: 11.3, z: 9.4 }, approachStart: { x: -15.8, z: 9.4 }, exitEnd: { x: 15.8, z: 9.4 }, width: 1.8 },
+    { id: 'ul-s-we', pedGroup: 'PED_EW', start: { x: 11.3, z: 9.4 }, end: { x: -11.3, z: 9.4 }, approachStart: { x: 15.8, z: 9.4 }, exitEnd: { x: -15.8, z: 9.4 }, width: 1.8 },
+    { id: 'ul-n-ew', pedGroup: 'PED_EW', start: { x: -11.3, z: -9.4 }, end: { x: 11.3, z: -9.4 }, approachStart: { x: -15.8, z: -9.4 }, exitEnd: { x: 15.8, z: -9.4 }, width: 1.8 },
+    { id: 'ul-n-we', pedGroup: 'PED_EW', start: { x: 11.3, z: -9.4 }, end: { x: -11.3, z: -9.4 }, approachStart: { x: 15.8, z: -9.4 }, exitEnd: { x: -15.8, z: -9.4 }, width: 1.8 },
+    { id: 'ul-e-ns', pedGroup: 'PED_NS', start: { x: 11.2, z: -9.5 }, end: { x: 11.2, z: 9.5 }, approachStart: { x: 11.2, z: -14.0 }, exitEnd: { x: 11.2, z: 14.0 }, width: 1.8 },
+    { id: 'ul-e-sn', pedGroup: 'PED_NS', start: { x: 11.2, z: 9.5 }, end: { x: 11.2, z: -9.5 }, approachStart: { x: 11.2, z: 14.0 }, exitEnd: { x: 11.2, z: -14.0 }, width: 1.8 },
+    { id: 'ul-w-ns', pedGroup: 'PED_NS', start: { x: -11.2, z: -9.5 }, end: { x: -11.2, z: 9.5 }, approachStart: { x: -11.2, z: -14.0 }, exitEnd: { x: -11.2, z: 14.0 }, width: 1.8 },
+    { id: 'ul-w-sn', pedGroup: 'PED_NS', start: { x: -11.2, z: 9.5 }, end: { x: -11.2, z: -9.5 }, approachStart: { x: -11.2, z: 14.0 }, exitEnd: { x: -11.2, z: -14.0 }, width: 1.8 },
+  ];
+
   const targetZone = {
     x: -34.0,
     z: -1.8,
@@ -668,13 +805,22 @@ function buildUnprotectedLeftScenario() {
         }
         if (!enteredIntersection && frontZ < stopDistNS - 0.2) {
           enteredIntersection = true;
-          if (lightStates.NS === 'red') {
+          const nsLegal = lightStates.NS === 'green' || lightStates.NS === 'yellow';
+          const leftLegal = lightStates.NS_LEFT === 'green' || lightStates.NS_LEFT === 'yellow';
+          if (!nsLegal && !leftLegal) {
             enteredOnRed = true;
           }
         }
       },
 
-      finalize(outcome) {
+      finalize(outcome, collisionTarget = null) {
+        const noCollision = outcome !== 'collided';
+        const yieldDetail = noCollision
+          ? 'Yielded safely to Southbound oncoming traffic and crosswalk pedestrians.'
+          : collisionTarget === 'pedestrian'
+            ? 'Collided with a pedestrian in the crosswalk.'
+            : 'Collided with another vehicle.';
+
         return [
           {
             label: 'Left turn signal (Q)',
@@ -687,16 +833,13 @@ function buildUnprotectedLeftScenario() {
             label: 'Entered on green/yellow',
             passed: !enteredOnRed,
             detail: !enteredOnRed
-              ? 'Entered intersection legally on green/yellow.'
+              ? 'Entered intersection legally on green/yellow or protected arrow.'
               : 'Entered intersection past stop bar on red.',
           },
           {
             label: 'Yielded to oncoming traffic',
-            passed: outcome !== 'collided',
-            detail:
-              outcome !== 'collided'
-                ? 'Yielded safely to Southbound oncoming traffic.'
-                : 'Collided with another vehicle.',
+            passed: noCollision,
+            detail: yieldDetail,
           },
         ];
       },
@@ -709,7 +852,7 @@ function buildUnprotectedLeftScenario() {
         if (!enteredIntersection) {
           hints.push('Creep forward on green and yield to oncoming Southbound traffic.');
         } else {
-          hints.push('Wait for a clean gap in both Southbound lanes, then turn into the Westbound inner lane.');
+          hints.push('Wait for a clean gap in Southbound lanes & West crosswalk pedestrians, then turn left.');
         }
         return hints;
       },
@@ -723,7 +866,7 @@ function buildUnprotectedLeftScenario() {
     objective: SCENARIO_LIST[1].objective,
     defaultSeed: 4202,
     prewarmSeconds: 14,
-    playerSpawn: { x: 0.0, z: 20.0, yaw: 0 },
+    playerSpawn: { x: 0.0, z: 22.5, yaw: 0 },
     targetZone,
     trafficLights,
     roadSpec: {
@@ -732,11 +875,13 @@ function buildUnprotectedLeftScenario() {
       asphaltRings: [],
       islands: [],
       lines,
+      crosswalks,
       arrows,
       yieldLines: [],
       goreChevrons: [],
     },
     aiRoutes,
+    pedestrianCrossings,
     createRuleTracker,
   };
 }
@@ -1111,6 +1256,7 @@ function buildRoundaboutScenario() {
       cycleLength: 60,
       phases: [{ duration: 60, groups: {} }],
       fixtures: [],
+      pedestrianFixtures: [],
     },
     roadSpec: {
       asphaltRects,
@@ -1118,11 +1264,13 @@ function buildRoundaboutScenario() {
       asphaltRings,
       islands,
       lines,
+      crosswalks: [],
       arrows,
       yieldLines,
       goreChevrons: [],
     },
     aiRoutes,
+    pedestrianCrossings: [],
     createRuleTracker,
   };
 }
@@ -1368,6 +1516,7 @@ function buildHighwayOnrampScenario() {
       cycleLength: 60,
       phases: [{ duration: 60, groups: {} }],
       fixtures: [],
+      pedestrianFixtures: [],
     },
     roadSpec: {
       asphaltRects,
@@ -1375,11 +1524,13 @@ function buildHighwayOnrampScenario() {
       asphaltRings: [],
       islands: [],
       lines,
+      crosswalks: [],
       arrows,
       yieldLines: [],
       goreChevrons,
     },
     aiRoutes,
+    pedestrianCrossings: [],
     createRuleTracker,
   };
 }

@@ -207,8 +207,11 @@ export function createTrafficEngine(scenario, options = {}) {
   const seed = (options.seed ?? scenario.defaultSeed ?? 1) >>> 0;
   const rng = createRng(seed);
 
+  const timeOffset = options.timeOffset ?? scenario.trafficLights?.getInitialOffset?.(seed) ?? 0;
+
   const lightController = createTrafficLightController(
-    scenario.trafficLights ?? { cycleLength: 60, phases: [{ duration: 60, groups: {} }], fixtures: [] }
+    scenario.trafficLights ?? { cycleLength: 60, phases: [{ duration: 60, groups: {} }], fixtures: [] },
+    { timeOffset }
   );
 
   // Compile routes
@@ -346,7 +349,7 @@ export function createTrafficEngine(scenario, options = {}) {
     return true;
   }
 
-  function stepInternal(dt, lightStatesOverride = null) {
+  function stepInternal(dt, lightStatesOverride = null, pedestrians = []) {
     if (dt <= 0) return;
     simTime += dt;
 
@@ -439,9 +442,8 @@ export function createTrafficEngine(scenario, options = {}) {
         if (light === 'red' || light === 'yellow') {
           const canStopYellow =
             light === 'red' ||
-            distToBar > 3.5 ||
-            (distToBar >= 0 && (v.speed * v.speed) / (2 * 6.5) <= distToBar + 1.5);
-          if (distToBar >= -0.35 && canStopYellow) {
+            (distToBar >= 0.25 && (v.speed * v.speed) / (2 * 5.2) <= distToBar);
+          if (distToBar >= -0.05 && canStopYellow) {
             mustHoldBeforeStopBar = light === 'red';
             const stopGap = Math.max(0.05, distToBar - 0.55);
             const aLight = idmAccel(v.speed, v.desiredSpeed, stopGap, 0, idmParams);
@@ -513,6 +515,12 @@ export function createTrafficEngine(scenario, options = {}) {
               yieldConflict = true;
               break;
             }
+            const otherStoppedAtRed =
+              otherRoute.lightGroup &&
+              (lightStates[otherRoute.lightGroup] ?? 'green') === 'red' &&
+              otherRoute.stopLineS != null &&
+              otherFront <= otherRoute.stopLineS + 0.5;
+            if (otherStoppedAtRed) continue;
             const otherDist = cz.bStart - otherFront;
             if (otherDist > 0 && otherDist < 20.0) {
               const vEta = Math.max(0, distToConflict) / Math.max(3.0, v.speed);
@@ -538,12 +546,43 @@ export function createTrafficEngine(scenario, options = {}) {
         }
       }
 
+      // 4e. Smooth perpendicular-only crosswalk pedestrian yielding (never deadlocks or yields to parallel sidewalks)
+      if (pedestrians && pedestrians.length > 0) {
+        const frontS = v.s + v.length * 0.5;
+        for (let pIdx = 0; pIdx < pedestrians.length; pIdx++) {
+          const ped = pedestrians[pIdx];
+          if (ped.state !== 'crossing') continue;
+          const d = distance2D(v.x, v.z, ped.x, ped.z);
+          if (d > 30.0) continue;
+          const nearest = route.path.findNearestS(ped.x, ped.z);
+          if (nearest.s <= frontS + 0.1 || nearest.s >= frontS + 28.0) continue;
+          // Ignore pedestrians walking parallel to this vehicle's path
+          if (Math.abs(Math.sin(angleDiff(nearest.yaw, ped.yaw))) <= 0.35) continue;
+
+          const inLane = nearest.dist < v.width * 0.5 + 0.95;
+          let approachingLane = false;
+          if (!inLane && nearest.dist < v.width * 0.5 + 2.8) {
+            const pedFwd = forwardFromYaw(ped.yaw);
+            approachingLane =
+              pedFwd.x * (nearest.x - ped.x) + pedFwd.z * (nearest.z - ped.z) > 0;
+          }
+          if (inLane || approachingLane) {
+            const pedGap = Math.max(0.05, nearest.s - frontS - 2.4);
+            const aPed = idmAccel(v.speed, v.desiredSpeed, pedGap, 0, idmParams);
+            if (aPed < minAccel) {
+              minAccel = aPed;
+              stopReasonAhead = true;
+            }
+          }
+        }
+      }
+
       // Propose step
       let nextSpeed = clamp(v.speed + minAccel * dt, 0, v.desiredSpeed * 1.05);
       let nextS = v.s + 0.5 * (v.speed + nextSpeed) * dt;
 
       if (mustHoldBeforeStopBar) {
-        const maxAllowedS = route.stopLineS - v.length * 0.5 - 0.15;
+        const maxAllowedS = route.stopLineS - v.length * 0.5 - 0.25;
         if (nextS > maxAllowedS) {
           nextS = Math.max(v.s, maxAllowedS);
           if (nextS <= v.s + 1e-4) nextSpeed = 0;
@@ -598,8 +637,8 @@ export function createTrafficEngine(scenario, options = {}) {
     simTime = 0;
   }
 
-  function step(dt) {
-    stepInternal(dt, null);
+  function step(dt, pedestrians = []) {
+    stepInternal(dt, null, pedestrians);
   }
 
   function getVehicles() {

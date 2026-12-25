@@ -277,6 +277,7 @@ export function buildScenarioWorld(scenario) {
   const group = new THREE.Group();
   const geometries = [];
   const materials = [];
+  const textures = [];
 
   const trackGeo = (g) => {
     geometries.push(g);
@@ -285,6 +286,10 @@ export function buildScenarioWorld(scenario) {
   const trackMat = (m) => {
     materials.push(m);
     return m;
+  };
+  const trackTex = (t) => {
+    textures.push(t);
+    return t;
   };
 
   // 1. Minimal muted flat ground plane at y = 0.0
@@ -456,6 +461,35 @@ export function buildScenarioWorld(scenario) {
         const geo = createRibbonGeometry(seg, w, 0.028);
         if (geo) group.add(new THREE.Mesh(trackGeo(geo), whitePaintMat));
       }
+    }
+  }
+
+  // Continental zebra crosswalks
+  for (const cw of roadSpec.crosswalks || []) {
+    const dx = cw.x1 - cw.x0;
+    const dz = cw.z1 - cw.z0;
+    const cwLen = Math.hypot(dx, dz);
+    if (cwLen < 0.5) continue;
+
+    const ux = dx / cwLen;
+    const uz = dz / cwLen;
+    const yaw = Math.atan2(-ux, -uz);
+    const stripeW = 0.55;
+    const stripeL = cw.width || 2.4;
+    const pitch = 1.15;
+    const count = Math.max(2, Math.floor((cwLen - 0.6) / pitch) + 1);
+    const startOff = (cwLen - (count - 1) * pitch) * 0.5;
+    const stripeGeo = trackGeo(new THREE.PlaneGeometry(stripeW, stripeL));
+
+    for (let i = 0; i < count; i++) {
+      const s = startOff + i * pitch;
+      const sx = cw.x0 + ux * s;
+      const sz = cw.z0 + uz * s;
+      const m = new THREE.Mesh(stripeGeo, whitePaintMat);
+      m.rotation.order = 'YXZ';
+      m.rotation.set(-Math.PI / 2, yaw, 0);
+      m.position.set(sx, 0.0285, sz);
+      group.add(m);
     }
   }
 
@@ -656,7 +690,158 @@ export function buildScenarioWorld(scenario) {
     })
   );
 
-  // Per-light-group lens materials so updateTrafficLights updates cleanly
+  // Helpers for crisp CanvasTexture arrow lenses & pedestrian signals
+  function createArrowLensTexture(fillHex, active) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#0a0d11';
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Circular lens disc background
+    ctx.beginPath();
+    ctx.arc(64, 64, 58, 0, Math.PI * 2);
+    ctx.fillStyle = active ? '#0d1912' : '#080b0e';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = active ? fillHex : '#1e242c';
+    ctx.stroke();
+
+    // Left-pointing arrow (tip at x = 20 -> u = 0 -> Driver's LEFT when plane rotated PI around Y)
+    ctx.save();
+    if (active) {
+      ctx.shadowColor = fillHex;
+      ctx.shadowBlur = 18;
+    }
+    ctx.fillStyle = fillHex;
+    ctx.beginPath();
+    ctx.moveTo(20, 64);
+    ctx.lineTo(58, 26);
+    ctx.lineTo(58, 48);
+    ctx.lineTo(106, 48);
+    ctx.lineTo(106, 80);
+    ctx.lineTo(58, 80);
+    ctx.lineTo(58, 102);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    const tex = trackTex(new THREE.CanvasTexture(canvas));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    return tex;
+  }
+
+  function createPedestrianSignalTexture(mode) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#090b0f';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = '#1f252e';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 120, 120);
+
+    if (mode === 'walk') {
+      ctx.save();
+      ctx.shadowColor = '#ffffff';
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Head
+      ctx.beginPath();
+      ctx.arc(68, 26, 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Torso
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.moveTo(64, 40);
+      ctx.lineTo(58, 72);
+      ctx.stroke();
+
+      // Arms swinging
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(62, 46);
+      ctx.lineTo(42, 64);
+      ctx.moveTo(62, 46);
+      ctx.lineTo(86, 62);
+      ctx.stroke();
+
+      // Legs striding
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(58, 72);
+      ctx.lineTo(42, 106);
+      ctx.moveTo(58, 72);
+      ctx.lineTo(82, 104);
+      ctx.stroke();
+      ctx.restore();
+    } else if (mode === 'dont-walk') {
+      ctx.save();
+      ctx.shadowColor = '#ff5a1f';
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = '#ff5a1f';
+
+      // Palm
+      ctx.beginPath();
+      ctx.roundRect(44, 54, 40, 44, 10);
+      ctx.fill();
+
+      // Four fingers + thumb
+      const fingers = [
+        { x: 44, y: 24, w: 8, h: 34 },
+        { x: 54.5, y: 18, w: 8, h: 40 },
+        { x: 65, y: 20, w: 8, h: 38 },
+        { x: 75.5, y: 27, w: 8, h: 31 },
+      ];
+      for (const f of fingers) {
+        ctx.beginPath();
+        ctx.roundRect(f.x, f.y, f.w, f.h, 4);
+        ctx.fill();
+      }
+
+      // Thumb
+      ctx.save();
+      ctx.translate(38, 72);
+      ctx.rotate(-0.45);
+      ctx.beginPath();
+      ctx.roundRect(-4, -14, 9, 26, 4);
+      ctx.fill();
+      ctx.restore();
+      ctx.restore();
+    }
+
+    const tex = trackTex(new THREE.CanvasTexture(canvas));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    return tex;
+  }
+
+  const arrowTextures = {
+    greenActive: createArrowLensTexture('#22ff66', true),
+    greenDim: createArrowLensTexture('#0d2c17', false),
+    yellowActive: createArrowLensTexture('#ffcc22', true),
+    yellowDim: createArrowLensTexture('#2c220a', false),
+  };
+
+  const pedTextures = {
+    walk: createPedestrianSignalTexture('walk'),
+    dontWalk: createPedestrianSignalTexture('dont-walk'),
+    off: createPedestrianSignalTexture('off'),
+  };
+
+  // Per-light-group lens materials & dynamic head updaters
   const groupLensMats = new Map();
   function getLensMats(lightGroup) {
     if (!groupLensMats.has(lightGroup)) {
@@ -689,17 +874,78 @@ export function buildScenarioWorld(scenario) {
     return groupLensMats.get(lightGroup);
   }
 
-  const housingGeo = trackGeo(new THREE.BoxGeometry(0.42, 1.18, 0.34));
+  const arrowGroupMats = new Map();
+  function getArrowMats(lightGroup) {
+    if (!arrowGroupMats.has(lightGroup)) {
+      const red = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x3a1010,
+          emissive: 0xff2222,
+          emissiveIntensity: 0.08,
+          roughness: 0.25,
+        })
+      );
+      const yellowArrow = trackMat(
+        new THREE.MeshBasicMaterial({
+          map: arrowTextures.yellowDim,
+          toneMapped: false,
+        })
+      );
+      const greenArrow = trackMat(
+        new THREE.MeshBasicMaterial({
+          map: arrowTextures.greenDim,
+          toneMapped: false,
+        })
+      );
+      arrowGroupMats.set(lightGroup, { red, yellowArrow, greenArrow });
+    }
+    return arrowGroupMats.get(lightGroup);
+  }
+
+  const pedGroupMats = new Map();
+  function getPedMat(pedGroup) {
+    if (!pedGroupMats.has(pedGroup)) {
+      pedGroupMats.set(
+        pedGroup,
+        trackMat(
+          new THREE.MeshBasicMaterial({
+            map: pedTextures.dontWalk,
+            toneMapped: false,
+          })
+        )
+      );
+    }
+    return pedGroupMats.get(pedGroup);
+  }
+
+  const protectedPermissiveHeads = [];
+
+  const housing3Geo = trackGeo(new THREE.BoxGeometry(0.42, 1.18, 0.34));
+  const housing4Geo = trackGeo(new THREE.BoxGeometry(0.42, 1.54, 0.34));
   const lensGeo = trackGeo(new THREE.SphereGeometry(0.125, 16, 12));
-  const visorTopGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.04, 0.24));
-  const visorSideGeo = trackGeo(new THREE.BoxGeometry(0.035, 0.16, 0.20));
+  const arrowPlaneGeo = trackGeo(new THREE.PlaneGeometry(0.25, 0.25));
+  const visorTopGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.036, 0.14));
+  const visorSideGeo = trackGeo(new THREE.BoxGeometry(0.032, 0.14, 0.07));
   const plinthGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.32, 0.35, 12));
   const poleGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 6.25, 12));
 
+  function addVisor(headGroup, ly) {
+    const vTop = new THREE.Mesh(visorTopGeo, visorMat);
+    vTop.position.set(0, ly + 0.135, -0.23);
+    headGroup.add(vTop);
+
+    const vLeft = new THREE.Mesh(visorSideGeo, visorMat);
+    vLeft.position.set(-0.15, ly + 0.05, -0.205);
+    headGroup.add(vLeft);
+
+    const vRight = new THREE.Mesh(visorSideGeo, visorMat);
+    vRight.position.set(0.15, ly + 0.05, -0.205);
+    headGroup.add(vRight);
+  }
+
   const fixtures = scenario.trafficLights?.fixtures || [];
   for (const fix of fixtures) {
-    const { polePos, armEnd, heads, group: lightGroup } = fix;
-    const lensMats = getLensMats(lightGroup);
+    const { polePos, armEnd, heads, group: defaultGroup } = fix;
 
     // Concrete base + vertical pole
     const plinth = new THREE.Mesh(plinthGeo, curbConcreteMat);
@@ -718,61 +964,171 @@ export function buildScenarioWorld(scenario) {
       const armGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.105, armLen, 10));
       const armMesh = new THREE.Mesh(armGeo, poleMat);
       armMesh.position.set((polePos.x + armEnd.x) * 0.5, 5.98, (polePos.z + armEnd.z) * 0.5);
-      // Cylinder starts along +Y; rotate to align with (armDx, 0, armDz)
       const armDir = new THREE.Vector3(armDx / armLen, 0, armDz / armLen);
       armMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), armDir);
       group.add(armMesh);
     }
 
-    // Vertical 3-lens heads along the mast arm (local -Z faces approaching drivers)
+    // Signal heads along the mast arm (local -Z faces approaching drivers)
     for (const head of heads || []) {
+      const headType = head.type || 'ball-3';
       const headGroup = new THREE.Group();
-      headGroup.position.set(head.x, head.y ?? 5.6, head.z);
+      const hy = head.y ?? 5.6;
+      headGroup.position.set(head.x, hy, head.z);
       headGroup.rotation.y = head.facingYaw || 0;
 
-      // Hanger strut to mast arm
-      const hangerH = Math.max(0.2, 5.98 - (head.y ?? 5.6));
+      const is4Lens = headType === 'left-protected-permissive';
+      const housingTopOffset = is4Lens ? 0.77 : 0.59;
+      const hangerH = Math.max(0.15, 5.98 - (hy + housingTopOffset) + 0.15);
       const hangerGeo = trackGeo(new THREE.CylinderGeometry(0.035, 0.035, hangerH, 8));
       const hanger = new THREE.Mesh(hangerGeo, poleMat);
-      hanger.position.set(0, hangerH * 0.5, 0);
+      hanger.position.set(0, housingTopOffset + hangerH * 0.5 - 0.1, 0);
       headGroup.add(hanger);
 
-      // Signal box housing
-      const housing = new THREE.Mesh(housingGeo, housingMat);
+      const housing = new THREE.Mesh(is4Lens ? housing4Geo : housing3Geo, housingMat);
       headGroup.add(housing);
 
-      // 3 lenses (Red top, Yellow mid, Green bottom) on local -Z face
-      const lensOffsets = [
-        { y: 0.35, mat: lensMats.red },
-        { y: 0.0, mat: lensMats.yellow },
-        { y: -0.35, mat: lensMats.green },
-      ];
-      for (const lo of lensOffsets) {
-        const lens = new THREE.Mesh(lensGeo, lo.mat);
-        lens.scale.set(1, 1, 0.35);
-        lens.position.set(0, lo.y, -0.17);
-        headGroup.add(lens);
+      if (headType === 'left-arrow-3') {
+        const aMats = getArrowMats(head.group || defaultGroup);
+        const redLens = new THREE.Mesh(lensGeo, aMats.red);
+        redLens.scale.set(1, 1, 0.35);
+        redLens.position.set(0, 0.35, -0.17);
+        headGroup.add(redLens);
+        addVisor(headGroup, 0.35);
 
-        // Visor hood extending toward -Z
-        const vTop = new THREE.Mesh(visorTopGeo, visorMat);
-        vTop.position.set(0, lo.y + 0.135, -0.27);
-        headGroup.add(vTop);
+        const yMesh = new THREE.Mesh(arrowPlaneGeo, aMats.yellowArrow);
+        yMesh.rotation.y = Math.PI;
+        yMesh.position.set(0, 0.0, -0.175);
+        headGroup.add(yMesh);
+        addVisor(headGroup, 0.0);
 
-        const vLeft = new THREE.Mesh(visorSideGeo, visorMat);
-        vLeft.position.set(-0.15, lo.y + 0.05, -0.25);
-        headGroup.add(vLeft);
+        const gMesh = new THREE.Mesh(arrowPlaneGeo, aMats.greenArrow);
+        gMesh.rotation.y = Math.PI;
+        gMesh.position.set(0, -0.35, -0.175);
+        headGroup.add(gMesh);
+        addVisor(headGroup, -0.35);
+      } else if (headType === 'left-protected-permissive') {
+        const throughGroup = head.group || defaultGroup;
+        const leftGroup = head.leftGroup || `${throughGroup}_LEFT`;
+        const redMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0x3a1010,
+            emissive: 0xff2222,
+            emissiveIntensity: 0.08,
+            roughness: 0.25,
+          })
+        );
+        const greenBallMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0x0c3318,
+            emissive: 0x18e858,
+            emissiveIntensity: 0.08,
+            roughness: 0.25,
+          })
+        );
+        const yellowArrowMat = trackMat(
+          new THREE.MeshBasicMaterial({
+            map: arrowTextures.yellowDim,
+            toneMapped: false,
+          })
+        );
+        const greenArrowMat = trackMat(
+          new THREE.MeshBasicMaterial({
+            map: arrowTextures.greenDim,
+            toneMapped: false,
+          })
+        );
 
-        const vRight = new THREE.Mesh(visorSideGeo, visorMat);
-        vRight.position.set(0.15, lo.y + 0.05, -0.25);
-        headGroup.add(vRight);
+        const redLens = new THREE.Mesh(lensGeo, redMat);
+        redLens.scale.set(1, 1, 0.35);
+        redLens.position.set(0, 0.525, -0.17);
+        headGroup.add(redLens);
+        addVisor(headGroup, 0.525);
+
+        const yArrowMesh = new THREE.Mesh(arrowPlaneGeo, yellowArrowMat);
+        yArrowMesh.rotation.y = Math.PI;
+        yArrowMesh.position.set(0, 0.175, -0.175);
+        headGroup.add(yArrowMesh);
+        addVisor(headGroup, 0.175);
+
+        const gBallLens = new THREE.Mesh(lensGeo, greenBallMat);
+        gBallLens.scale.set(1, 1, 0.35);
+        gBallLens.position.set(0, -0.175, -0.17);
+        headGroup.add(gBallLens);
+        addVisor(headGroup, -0.175);
+
+        const gArrowMesh = new THREE.Mesh(arrowPlaneGeo, greenArrowMat);
+        gArrowMesh.rotation.y = Math.PI;
+        gArrowMesh.position.set(0, -0.525, -0.175);
+        headGroup.add(gArrowMesh);
+        addVisor(headGroup, -0.525);
+
+        protectedPermissiveHeads.push({
+          throughGroup,
+          leftGroup,
+          redMat,
+          greenBallMat,
+          yellowArrowMat,
+          greenArrowMat,
+        });
+      } else {
+        const lensMats = getLensMats(head.group || defaultGroup);
+        const lensOffsets = [
+          { y: 0.35, mat: lensMats.red },
+          { y: 0.0, mat: lensMats.yellow },
+          { y: -0.35, mat: lensMats.green },
+        ];
+        for (const lo of lensOffsets) {
+          const lens = new THREE.Mesh(lensGeo, lo.mat);
+          lens.scale.set(1, 1, 0.35);
+          lens.position.set(0, lo.y, -0.17);
+          headGroup.add(lens);
+          addVisor(headGroup, lo.y);
+        }
       }
 
       group.add(headGroup);
     }
   }
 
-  function updateTrafficLights(lightStates) {
+  // Corner Pedestrian Signal Fixtures
+  const pedFixtures = scenario.trafficLights?.pedestrianFixtures || [];
+  if (pedFixtures.length > 0) {
+    const pedPoleGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.07, 2.65, 8));
+    const pedHousingGeo = trackGeo(new THREE.BoxGeometry(0.38, 0.38, 0.24));
+    const pedFaceGeo = trackGeo(new THREE.PlaneGeometry(0.32, 0.32));
+    const pedVisorGeo = trackGeo(new THREE.BoxGeometry(0.34, 0.03, 0.12));
+
+    for (const pf of pedFixtures) {
+      const pfGroup = new THREE.Group();
+      const py = pf.y ?? 2.6;
+      pfGroup.position.set(pf.x, py, pf.z);
+      pfGroup.rotation.y = pf.facingYaw || 0;
+
+      const poleMesh = new THREE.Mesh(pedPoleGeo, poleMat);
+      poleMesh.position.set(0, 1.325 - py, 0);
+      pfGroup.add(poleMesh);
+
+      const boxMesh = new THREE.Mesh(pedHousingGeo, housingMat);
+      pfGroup.add(boxMesh);
+
+      const faceMat = getPedMat(pf.group || 'PED_EW');
+      const faceMesh = new THREE.Mesh(pedFaceGeo, faceMat);
+      faceMesh.rotation.y = Math.PI;
+      faceMesh.position.set(0, 0, -0.125);
+      pfGroup.add(faceMesh);
+
+      const visorMesh = new THREE.Mesh(pedVisorGeo, visorMat);
+      visorMesh.position.set(0, 0.185, -0.18);
+      pfGroup.add(visorMesh);
+
+      group.add(pfGroup);
+    }
+  }
+
+  function updateTrafficLights(lightStates, timeSec = 0) {
     if (!lightStates) return;
+
     for (const [lightGroup, mats] of groupLensMats.entries()) {
       const state = lightStates[lightGroup] || 'red';
       const isRed = state === 'red';
@@ -787,6 +1143,51 @@ export function buildScenarioWorld(scenario) {
 
       mats.green.emissiveIntensity = isGreen ? 2.8 : 0.08;
       mats.green.color.setHex(isGreen ? 0x22ff66 : 0x0c3318);
+    }
+
+    for (const [lightGroup, aMats] of arrowGroupMats.entries()) {
+      const state = lightStates[lightGroup] || 'red';
+      const isRed = state === 'red';
+      const isYellow = state === 'yellow';
+      const isGreen = state === 'green';
+
+      aMats.red.emissiveIntensity = isRed ? 2.8 : 0.08;
+      aMats.red.color.setHex(isRed ? 0xff4444 : 0x3a1010);
+
+      aMats.yellowArrow.map = isYellow ? arrowTextures.yellowActive : arrowTextures.yellowDim;
+      aMats.greenArrow.map = isGreen ? arrowTextures.greenActive : arrowTextures.greenDim;
+    }
+
+    for (let i = 0; i < protectedPermissiveHeads.length; i++) {
+      const h = protectedPermissiveHeads[i];
+      const tState = lightStates[h.throughGroup] || 'red';
+      const lState = lightStates[h.leftGroup] || 'red';
+
+      const redOn = lState === 'red';
+      const gBallOn = tState === 'green' || lState === 'permissive';
+      const yArrowOn = lState === 'yellow';
+      const gArrowOn = lState === 'green';
+
+      h.redMat.emissiveIntensity = redOn ? 2.8 : 0.08;
+      h.redMat.color.setHex(redOn ? 0xff4444 : 0x3a1010);
+
+      h.greenBallMat.emissiveIntensity = gBallOn ? 2.8 : 0.08;
+      h.greenBallMat.color.setHex(gBallOn ? 0x22ff66 : 0x0c3318);
+
+      h.yellowArrowMat.map = yArrowOn ? arrowTextures.yellowActive : arrowTextures.yellowDim;
+      h.greenArrowMat.map = gArrowOn ? arrowTextures.greenActive : arrowTextures.greenDim;
+    }
+
+    const flashShow = Math.floor(timeSec * 2.5) % 2 === 0;
+    for (const [pedGroup, mat] of pedGroupMats.entries()) {
+      const state = lightStates[pedGroup] || 'dont-walk';
+      if (state === 'walk') {
+        mat.map = pedTextures.walk;
+      } else if (state === 'flashing-dont-walk') {
+        mat.map = flashShow ? pedTextures.dontWalk : pedTextures.off;
+      } else {
+        mat.map = pedTextures.dontWalk;
+      }
     }
   }
 
@@ -810,6 +1211,9 @@ export function buildScenarioWorld(scenario) {
     }
     for (let i = 0; i < materials.length; i++) {
       materials[i].dispose();
+    }
+    for (let i = 0; i < textures.length; i++) {
+      textures[i].dispose();
     }
   }
 

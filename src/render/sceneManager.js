@@ -3,6 +3,7 @@ import { MPS_TO_MPH, clamp } from '../sim/math.js';
 import { CABIN_SPECS } from '../sim/cabinSpecs.js';
 import { buildScenarioWorld } from './roadBuilder.js';
 import { createAICarMesh } from './aiCarMesh.js';
+import { createPedestrianMesh } from './pedestrianMesh.js';
 import { createPlayerInterior } from './playerInterior.js';
 
 const MAX_YAW = 2.53; // ~145 deg for shoulder blind-spot checks past B/C pillars
@@ -50,6 +51,7 @@ export function createSceneManager(canvas) {
 
   let worldHandle = null;
   const aiMeshes = new Map();
+  const pedMeshes = new Map();
 
   function updateSize() {
     const w = canvas.clientWidth || window.innerWidth || 1280;
@@ -131,6 +133,14 @@ export function createSceneManager(canvas) {
     aiMeshes.clear();
   }
 
+  function clearPedMeshes() {
+    for (const handle of pedMeshes.values()) {
+      scene.remove(handle.group);
+      handle.dispose?.();
+    }
+    pedMeshes.clear();
+  }
+
   function loadScenario(scenario) {
     if (worldHandle) {
       scene.remove(worldHandle.group);
@@ -138,6 +148,7 @@ export function createSceneManager(canvas) {
       worldHandle = null;
     }
     clearAiMeshes();
+    clearPedMeshes();
     worldHandle = buildScenarioWorld(scenario);
     scene.add(worldHandle.group);
     resetLook();
@@ -146,7 +157,7 @@ export function createSceneManager(canvas) {
   function syncState(simState) {
     if (!simState) return;
 
-    const { player, vehicles, lightStates, simTime } = simState;
+    const { player, vehicles, pedestrians, lightStates, simTime } = simState;
 
     if (player) {
       playerCarGroup.position.set(player.x, 0, player.z);
@@ -160,7 +171,7 @@ export function createSceneManager(canvas) {
     }
 
     if (worldHandle) {
-      worldHandle.updateTrafficLights?.(lightStates);
+      worldHandle.updateTrafficLights?.(lightStates, simTime);
       worldHandle.updateTargetHighlight?.(simTime);
     }
 
@@ -183,6 +194,29 @@ export function createSceneManager(canvas) {
           scene.remove(handle.group);
           handle.dispose?.();
           aiMeshes.delete(id);
+        }
+      }
+    }
+
+    if (Array.isArray(pedestrians)) {
+      const seenPeds = new Set();
+      for (let i = 0; i < pedestrians.length; i++) {
+        const p = pedestrians[i];
+        seenPeds.add(p.id);
+        let handle = pedMeshes.get(p.id);
+        if (!handle) {
+          handle = createPedestrianMesh(p);
+          pedMeshes.set(p.id, handle);
+          scene.add(handle.group);
+        }
+        handle.update(p);
+      }
+
+      for (const [id, handle] of pedMeshes.entries()) {
+        if (!seenPeds.has(id)) {
+          scene.remove(handle.group);
+          handle.dispose?.();
+          pedMeshes.delete(id);
         }
       }
     }
@@ -209,6 +243,7 @@ export function createSceneManager(canvas) {
       worldHandle = null;
     }
     clearAiMeshes();
+    clearPedMeshes();
     playerInterior.dispose();
     renderer.dispose();
   }

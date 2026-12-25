@@ -36,6 +36,7 @@ import { createTrafficLightController } from '../src/sim/trafficLights.js';
 import { SCENARIO_LIST, getScenario } from '../src/sim/scenarios.js';
 import { AI_CAR_ARCHETYPES, DENSITY_PRESETS, createTrafficEngine } from '../src/sim/trafficEngine.js';
 import { createSession } from '../src/sim/session.js';
+import { createPedestrianEngine } from '../src/sim/pedestrianEngine.js';
 import { CABIN_SPECS, computeAdjacentBlindSpot, getAPillarSlopeDeg } from '../src/sim/cabinSpecs.js';
 
 function approxEqual(actual, expected, tol = 1e-4, msg = '') {
@@ -329,8 +330,9 @@ test('trafficEngine: 0 AI-AI OBB collisions, movement, lights, yields, signals, 
 
     for (const density of densities) {
       const scenario = getScenario(meta.id);
-      const engine = createTrafficEngine(scenario, { seed: meta.defaultSeed, density });
-      const lightCtrl = createTrafficLightController(scenario.trafficLights);
+      const timeOffset = scenario.trafficLights?.getInitialOffset?.(meta.defaultSeed) ?? 0;
+      const engine = createTrafficEngine(scenario, { seed: meta.defaultSeed, density, timeOffset });
+      const lightCtrl = createTrafficLightController(scenario.trafficLights, { timeOffset });
 
       // Build stop-line lookup by routeId for red-light check
       const routeById = new Map(scenario.aiRoutes.map((r) => [r.id, r]));
@@ -341,8 +343,14 @@ test('trafficEngine: 0 AI-AI OBB collisions, movement, lights, yields, signals, 
       let sawSteeredWheels = false;
       let prevPos = new Map();
 
-      // Track vehicles already past stop bar when light turned red
+      // Track vehicles already past stop bar when light turned red (or from pre-warm)
       const clearedBeforeRed = new Set();
+      for (const v of engine.getVehicles()) {
+        const route = routeById.get(v.routeId);
+        if (route?.stopLineS != null && v.s + v.length * 0.5 >= route.stopLineS - 0.1) {
+          clearedBeforeRed.add(v.id);
+        }
+      }
 
       for (let stepIdx = 0; stepIdx < steps; stepIdx++) {
         engine.step(dt);
@@ -467,13 +475,24 @@ test('trafficEngine: roundabout CCW wheel angles are positive and approaching AI
 test('trafficEngine & session: AI strictly ignores player position and replay is deterministic', () => {
   for (const meta of SCENARIO_LIST) {
     const scenario = getScenario(meta.id);
-    const rawEngine = createTrafficEngine(scenario, { seed: meta.defaultSeed, density: 'dense' });
+    const timeOffset = scenario.trafficLights?.getInitialOffset?.(meta.defaultSeed) ?? 0;
+    const lightCtrl = createTrafficLightController(scenario.trafficLights, { timeOffset });
+    const rawEngine = createTrafficEngine(scenario, { seed: meta.defaultSeed, density: 'dense', timeOffset });
+    const rawPedEngine = createPedestrianEngine(scenario, {
+      seed: meta.defaultSeed,
+      density: 'dense',
+      timeOffset,
+      initialLightStates: lightCtrl.getStateAt(0),
+    });
     const sessionA = createSession({ scenarioId: meta.id, density: 'dense', seed: meta.defaultSeed });
     const sessionB = createSession({ scenarioId: meta.id, density: 'dense', seed: meta.defaultSeed });
 
     // Drive player aggressively in sessionA while keeping player idle in sessionB
     for (let i = 0; i < 180; i++) {
-      rawEngine.step(1 / 60);
+      const simT = (i + 1) / 60;
+      const ls = lightCtrl.getStateAt(simT);
+      rawPedEngine.step(1 / 60, ls, rawEngine.getVehicles());
+      rawEngine.step(1 / 60, rawPedEngine.getPedestrians());
       sessionA.step({ gas: true, left: i % 40 < 10 }, 1 / 60);
       sessionB.step({}, 1 / 60);
 
@@ -521,11 +540,35 @@ test('trafficEngine & session: AI strictly ignores player position and replay is
 // 6. session.js: collisions, target completion, and rule checks for all 4 presets
 // ============================================================================
 test('session: detects collision and target-zone completion cleanly', () => {
-  // Collision test on right-on-red by driving straight into EW cross traffic
+  // Collision test on right-on-red: pull up near stop bar, then accelerate into live EW cross traffic
   const colSession = createSession({ scenarioId: 'right-on-red', density: 'dense', seed: 4201 });
   let collided = false;
-  for (let i = 0; i < 600; i++) {
-    const st = colSession.step({ gas: true }, 1 / 60);
+  let launched = false;
+  for (let i = 0; i < 1200; i++) {
+    const cur = colSession.getState();
+    let input = {};
+    if (!launched) {
+      if (cur.player.z > 14.5) {
+        input = { gas: cur.player.speed < 5.0 };
+      } else {
+        const ebThreat = cur.vehicles.some(
+          (v) =>
+            (v.routeId === 'eb-outer-thru' || v.routeId === 'eb-inner-thru') &&
+            v.x > -24.0 &&
+            v.x < -8.0 &&
+            v.speed > 8.0
+        );
+        if (ebThreat) {
+          launched = true;
+          input = { gas: true };
+        } else {
+          input = { brake: cur.player.speed > 0.1 };
+        }
+      }
+    } else {
+      input = { gas: true };
+    }
+    const st = colSession.step(input, 1 / 60);
     if (st.status === 'collided') {
       collided = true;
       assert.ok(st.result);
@@ -569,28 +612,31 @@ test('session: right-on-red full stop + signal passes, rolling stop fails', () =
 
     let input = {};
     if (!stoppedDone) {
-      if (p.z > 13.5) {
+      if (p.z > 17.5) {
         input = { gas: p.speed < 4.5 };
       } else if (p.speedMph > 0.25) {
         input = { brake: true };
       } else {
         stoppedDone = true;
       }
-    } else if (p.z > 9.5) {
-      // Check EB cross traffic gap near intersection
+    } else if (p.z > 13.0) {
+      // Check EB cross traffic gap & South/East crosswalk pedestrians near right turn
       const ebThreat = st.vehicles.some(
-        (v) => v.z > 0 && v.x > -30 && v.x < 12 && Math.abs(v.yaw + Math.PI / 2) < 0.4
+        (v) => v.z > 1.5 && v.x > -34 && v.x < 14 && Math.abs(v.yaw + Math.PI / 2) < 0.45
       );
-      if (!ebThreat) {
+      const pedThreat = st.pedestrians.some(
+        (ped) => ped.state === 'crossing' && ped.x > 0 && ped.z > 4.0 && ped.z < 13.0
+      );
+      if (!ebThreat && !pedThreat) {
         input = { gas: p.speed < 6.0 };
       } else {
         input = { brake: p.speed > 0.1 };
       }
-    } else if (p.x < 14.0) {
-      // Right turn arc toward (14, 5.4)
-      input = steerToward(p, 18.0, 5.4, 7.5);
+    } else if (p.x < 15.0) {
+      // Right turn arc toward EB outer lane (z = 7.2)
+      input = steerToward(p, 19.0, 7.2, 7.5);
     } else {
-      input = steerToward(p, 35.0, 5.4, 10.0);
+      input = steerToward(p, 36.0, 7.2, 10.0);
     }
     passSess.step(input, dt);
   }
@@ -601,17 +647,25 @@ test('session: right-on-red full stop + signal passes, rolling stop fails', () =
 
   // 2) Rolling stop on red (never slow below 0.5 mph behind stop bar) + no signal -> rule checks fail
   const failSess = createSession({ scenarioId: 'right-on-red', density: 'light', seed: 4201 });
-  for (let i = 0; i < 1800; i++) {
+  for (let i = 0; i < 2400; i++) {
     const st = failSess.getState();
     if (st.status !== 'running') break;
     const p = st.player;
     let input;
-    if (p.z > 9.5) {
-      input = { gas: p.speed < 5.0 }; // roll straight past stop bar without stopping
-    } else if (p.x < 14.0) {
-      input = steerToward(p, 18.0, 5.4, 7.5);
+    if (p.z > 13.0) {
+      const pedThreat = st.pedestrians.some(
+        (ped) => ped.state === 'crossing' && ped.x > 0 && ped.z > 4.0 && ped.z < 13.5
+      );
+      const ebThreat = st.vehicles.some(
+        (v) => v.z > 1.5 && v.x > -34 && v.x < 14 && Math.abs(v.yaw + Math.PI / 2) < 0.45
+      );
+      // Roll slowly (~2.5 m/s ~ 5.6 mph, never stopping < 0.5 mph) if waiting for ped/car, else roll through
+      const targetSpd = pedThreat || ebThreat ? 1.5 : 5.0;
+      input = { gas: p.speed < targetSpd, brake: p.speed > targetSpd + 0.5 };
+    } else if (p.x < 15.0) {
+      input = steerToward(p, 19.0, 7.2, 7.5);
     } else {
-      input = steerToward(p, 35.0, 5.4, 10.0);
+      input = steerToward(p, 36.0, 7.2, 10.0);
     }
     failSess.step(input, dt);
   }
@@ -658,12 +712,13 @@ test('session: unprotected-left green entry + left signal passes, red entry fail
   assert.equal(finalPass.status, 'completed', `Expected completed, got ${finalPass.status}`);
   assert.equal(finalPass.result.passedAll, true, JSON.stringify(finalPass.result.checks));
 
-  // 2) Wait out green/yellow until NS is RED (t > 22.5s), then enter without signal -> fails both checks
+  // 2) Wait out green/yellow until NS & NS_LEFT are RED (t > 23.0s), then enter without signal -> fails both checks
   const redSess = createSession({ scenarioId: 'unprotected-left', density: 'light', seed: 4202 });
-  for (let i = 0; i < 1400; i++) {
-    redSess.step({}, dt); // wait ~23.3s so NS is red
+  for (let i = 0; i < 1440; i++) {
+    redSess.step({}, dt); // wait 24.0s so NS and NS_LEFT are red
   }
   assert.equal(redSess.getState().lightStates.NS, 'red');
+  assert.equal(redSess.getState().lightStates.NS_LEFT, 'red');
   for (let i = 0; i < 1200; i++) {
     const st = redSess.getState();
     if (st.status !== 'running') break;
@@ -844,4 +899,208 @@ test('cabinSpecs: sedan A-pillar slant, roof/floor enclosure, forward mirrors, a
       }
     }
   }
+});
+
+// ============================================================================
+// 8. Protected left arrows & AI pedestrian signal compliance
+// ============================================================================
+test('protected left arrows: right-on-red seeded active left arrow & unprotected-left 4-lens cycle', () => {
+  // Seed 4200 % 5 === 0 -> EW_LEFT starts GREEN immediately, EW through is RED, crosswalks DON'T WALK
+  const leftActiveSess = createSession({ scenarioId: 'right-on-red', density: 'dense', seed: 4200 });
+  const initSt = leftActiveSess.getState();
+  assert.equal(initSt.lightStates.EW_LEFT, 'green');
+  assert.equal(initSt.lightStates.EW, 'red');
+  assert.equal(initSt.lightStates.PED_EW, 'dont-walk');
+  assert.equal(initSt.lightStates.PED_NS, 'dont-walk');
+
+  // Verify AI left-turners move while EB through cars hold behind stop bar, and player can turn freely after full stop
+  leftActiveSess.toggleSignal('right');
+  const dt = 1 / 60;
+  let stoppedDone = false;
+  let sawLeftTurnerMoving = false;
+  for (let i = 0; i < 900; i++) {
+    const st = leftActiveSess.getState();
+    if (st.status !== 'running') break;
+    if (st.vehicles.some((v) => (v.routeId === 'eb-left-turn' || v.routeId === 'wb-left-turn') && v.x > -10 && v.x < 10 && v.speed > 4.0)) {
+      sawLeftTurnerMoving = true;
+    }
+    const p = st.player;
+    let input = {};
+    if (!stoppedDone) {
+      if (p.z > 17.5) input = { gas: p.speed < 4.5 };
+      else if (p.speedMph > 0.25) input = { brake: true };
+      else stoppedDone = true;
+    } else if (p.z > 13.0) {
+      input = { gas: p.speed < 6.0 };
+    } else if (p.x < 15.0) {
+      input = steerToward(p, 19.0, 7.2, 7.5);
+    } else {
+      input = steerToward(p, 36.0, 7.2, 10.0);
+    }
+    leftActiveSess.step(input, dt);
+  }
+  const endSt = leftActiveSess.getState();
+  assert.ok(sawLeftTurnerMoving, 'AI left-turners should move through intersection during active EW_LEFT green');
+  assert.equal(endSt.status, 'completed', `Expected completed during protected left, got ${endSt.status}`);
+  assert.equal(endSt.result.passedAll, true, JSON.stringify(endSt.result.checks));
+
+  // Unprotected Left: starts permissive green, cycles to protected NS_LEFT green arrow
+  const ulScenario = getScenario('unprotected-left');
+  const ulLights = createTrafficLightController(ulScenario.trafficLights);
+  assert.equal(ulLights.getGroupState(0, 'NS'), 'green');
+  assert.equal(ulLights.getGroupState(0, 'NS_LEFT'), 'permissive');
+  assert.equal(ulLights.getGroupState(45.0, 'NS'), 'red');
+  assert.equal(ulLights.getGroupState(45.0, 'NS_LEFT'), 'green');
+});
+
+function isOnGrassCorner(px, pz, halfX, halfZ, filletR = 5.0) {
+  const ax = Math.abs(px);
+  const az = Math.abs(pz);
+  if (ax < halfX || az < halfZ) return false;
+  const cx = halfX + filletR;
+  const cz = halfZ + filletR;
+  if (ax < cx && az < cz) {
+    return Math.hypot(ax - cx, az - cz) <= filletR - 0.1;
+  }
+  return true;
+}
+
+test('pedestrianEngine & session: strict signal compliance, no deadlocks, grass waiting, density scaling, and player collision', () => {
+  for (const scenarioId of ['right-on-red', 'unprotected-left']) {
+    const scenario = getScenario(scenarioId);
+    const halfX = scenarioId === 'right-on-red' ? 7.2 : 9.0;
+    const halfZ = scenarioId === 'right-on-red' ? 9.0 : 7.2;
+    const routeById = new Map(scenario.aiRoutes.map((r) => [r.id, r]));
+    const avgByDensity = {};
+
+    for (const density of ['light', 'medium', 'dense']) {
+      const timeOffset = scenario.trafficLights?.getInitialOffset?.(scenario.defaultSeed) ?? 0;
+      const lightCtrl = createTrafficLightController(scenario.trafficLights, { timeOffset });
+      const initLights = lightCtrl.getStateAt(0);
+      const pedEngine = createPedestrianEngine(scenario, {
+        seed: scenario.defaultSeed,
+        density,
+        timeOffset,
+        initialLightStates: initLights,
+      });
+      const trafficEngine = createTrafficEngine(scenario, {
+        seed: scenario.defaultSeed,
+        density,
+        timeOffset,
+      });
+
+      const prevStates = new Map();
+      const stuckOnGreen = new Map();
+      let totalPedSamples = 0;
+      const dt = 1 / 30;
+      const steps = Math.round(55 / dt);
+
+      for (let stepIdx = 0; stepIdx < steps; stepIdx++) {
+        const t = (stepIdx + 1) * dt;
+        const lights = lightCtrl.getStateAt(t);
+        pedEngine.step(dt, lights);
+        const peds = pedEngine.getPedestrians();
+        trafficEngine.step(dt, peds);
+        const cars = trafficEngine.getVehicles();
+        totalPedSamples += peds.length;
+
+        for (const p of peds) {
+          const prev = prevStates.get(p.id);
+          if (prev === 'waiting' && p.state === 'crossing') {
+            assert.equal(
+              lights[p.pedGroup],
+              'walk',
+              `${scenarioId}/${density}: ped ${p.id} started crossing when ${p.pedGroup}=${lights[p.pedGroup]}`
+            );
+          }
+          prevStates.set(p.id, p.state);
+
+          // Waiting pedestrians must stand strictly behind the grass curb (never on asphalt)
+          if (p.state === 'waiting') {
+            assert.equal(
+              isOnGrassCorner(p.x, p.z, halfX, halfZ, 5.0),
+              true,
+              `${scenarioId}/${density} t=${t.toFixed(2)}: waiting ped ${p.id} (${p.crossingId}) at (${p.x.toFixed(2)}, ${p.z.toFixed(2)}) is not behind grass curb`
+            );
+          }
+
+          // Crossing pedestrians must never freeze mid-street
+          if (p.state === 'crossing') {
+            assert.ok(
+              p.speed >= 1.2,
+              `${scenarioId}/${density} t=${t.toFixed(2)}: crossing ped ${p.id} stalled at speed ${p.speed}`
+            );
+          }
+        }
+
+        // No through AI vehicle may sit stuck on its own green light without a vehicle blocking it ahead
+        for (const c of cars) {
+          const route = routeById.get(c.routeId);
+          const isThru = c.routeId.endsWith('-thru');
+          if (isThru && route?.lightGroup && lights[route.lightGroup] === 'green' && c.speed < 0.2) {
+            const hasCarAhead = cars.some(
+              (o) =>
+                o.id !== c.id &&
+                Math.abs(angleDiff(o.yaw, c.yaw)) < 0.4 &&
+                distance2D(o.x, o.z, c.x, c.z) < 12.0 &&
+                (o.x - c.x) * -Math.sin(c.yaw) + (o.z - c.z) * -Math.cos(c.yaw) > 0
+            );
+            if (!hasCarAhead) {
+              const cnt = (stuckOnGreen.get(c.id) || 0) + 1;
+              stuckOnGreen.set(c.id, cnt);
+              assert.ok(
+                cnt < Math.round(3.5 / dt),
+                `${scenarioId}/${density} t=${t.toFixed(2)}: AI car ${c.id} (${c.routeId}) stuck on GREEN at (${c.x.toFixed(2)}, ${c.z.toFixed(2)})`
+              );
+            } else {
+              stuckOnGreen.set(c.id, 0);
+            }
+          } else {
+            stuckOnGreen.set(c.id, 0);
+          }
+        }
+      }
+      avgByDensity[density] = totalPedSamples / steps;
+    }
+
+    assert.ok(
+      avgByDensity.dense > avgByDensity.light,
+      `${scenarioId}: expected dense avg peds (${avgByDensity.dense.toFixed(2)}) > light (${avgByDensity.light.toFixed(2)})`
+    );
+  }
+
+  // Determinism & player-ignorance check for pedestrians
+  const s1 = createSession({ scenarioId: 'right-on-red', density: 'dense', seed: 4201 });
+  const s2 = createSession({ scenarioId: 'right-on-red', density: 'dense', seed: 4201 });
+  for (let i = 0; i < 120; i++) {
+    s1.step({ gas: true }, 1 / 60);
+    s2.step({}, 1 / 60);
+  }
+  const p1 = s1.getState().pedestrians;
+  const p2 = s2.getState().pedestrians;
+  assert.equal(p1.length, p2.length);
+  for (let i = 0; i < p1.length; i++) {
+    assert.equal(p1[i].x, p2[i].x);
+    assert.equal(p1[i].z, p2[i].z);
+    assert.equal(p1[i].state, p2[i].state);
+  }
+
+  // Player-vs-pedestrian collision detection (wait for ped crossing player's own NB right lane, drive straight ahead)
+  const pedColSess = createSession({ scenarioId: 'right-on-red', density: 'dense', seed: 4201 });
+  let hitPed = false;
+  for (let i = 0; i < 1500; i++) {
+    const st = pedColSess.getState();
+    if (st.status === 'collided') {
+      if (st.result.collisionTarget === 'pedestrian') {
+        hitPed = true;
+      }
+      break;
+    }
+    const targetPed = st.pedestrians.find(
+      (p) => p.state === 'crossing' && p.z > 9.5 && p.x > 1.8 && p.x < 7.5
+    );
+    const input = targetPed ? { gas: st.player.speed < 8.5 } : { brake: st.player.speed > 0.1 };
+    pedColSess.step(input, 1 / 60);
+  }
+  assert.ok(hitPed, 'Driving into a crossing pedestrian should trigger pedestrian collision');
 });

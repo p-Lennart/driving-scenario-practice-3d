@@ -1,7 +1,7 @@
 /**
  * Unified simulation session controller coordinating scenario state,
- * AI traffic engine, player vehicle physics, OBB collision & clearance,
- * rule tracking, and deterministic replay.
+ * AI traffic engine, AI pedestrian engine, player vehicle physics,
+ * OBB collision & clearance, rule tracking, and deterministic replay.
  * Pure ES module (zero Three.js imports).
  */
 
@@ -13,6 +13,7 @@ import {
   pointInBox,
 } from './math.js';
 import { getScenario } from './scenarios.js';
+import { createPedestrianEngine } from './pedestrianEngine.js';
 import { DENSITY_PRESETS, createTrafficEngine } from './trafficEngine.js';
 import { createTrafficLightController } from './trafficLights.js';
 import {
@@ -86,36 +87,47 @@ export function createSession(options = {}) {
 
   let lightController;
   let trafficEngine;
+  let pedestrianEngine;
   let player;
   let ruleTracker;
   let simTime = 0;
   let status = 'running';
   let minClearance = Infinity;
   let vehicles = [];
+  let pedestrians = [];
   let lightStates = {};
   let result = null;
 
   function init() {
     scenario = getScenario(scenarioId);
-    lightController = createTrafficLightController(scenario.trafficLights);
-    trafficEngine = createTrafficEngine(scenario, { seed, density });
+    const timeOffset = scenario.trafficLights?.getInitialOffset?.(seed) ?? 0;
+    lightController = createTrafficLightController(scenario.trafficLights, { timeOffset });
+    lightStates = lightController.getStateAt(0);
+    trafficEngine = createTrafficEngine(scenario, { seed, density, timeOffset });
+    pedestrianEngine = createPedestrianEngine(scenario, {
+      seed,
+      density,
+      timeOffset,
+      initialLightStates: lightStates,
+    });
     player = createPlayerState(scenario.playerSpawn);
     ruleTracker = scenario.createRuleTracker();
     simTime = 0;
     status = 'running';
     minClearance = Infinity;
     vehicles = trafficEngine.getVehicles();
-    lightStates = lightController.getStateAt(0);
+    pedestrians = pedestrianEngine.getPedestrians();
     result = null;
   }
 
   init();
 
-  function buildResult(outcome) {
-    const checks = ruleTracker.finalize(outcome);
+  function buildResult(outcome, collisionTarget = null) {
+    const checks = ruleTracker.finalize(outcome, collisionTarget);
     const passedAll = outcome === 'completed' && checks.every((c) => c.passed);
     return {
       status: outcome,
+      collisionTarget,
       simTime,
       minClearance: Number.isFinite(minClearance) ? minClearance : null,
       checks,
@@ -129,10 +141,13 @@ export function createSession(options = {}) {
     }
 
     simTime += dt;
-    trafficEngine.step(dt);
+    lightStates = lightController.getStateAt(simTime);
+    pedestrianEngine.step(dt, lightStates, vehicles);
+    pedestrians = pedestrianEngine.getPedestrians();
+
+    trafficEngine.step(dt, pedestrians);
     stepPlayerVehicle(player, input, dt);
 
-    lightStates = lightController.getStateAt(simTime);
     vehicles = trafficEngine.getVehicles();
 
     const playerBox = {
@@ -143,11 +158,11 @@ export function createSession(options = {}) {
       width: PLAYER_CAR_SPECS.width,
     };
 
-    let collided = false;
+    let collisionTarget = null;
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
       if (checkObbCollision(playerBox, v, 0)) {
-        collided = true;
+        collisionTarget = 'vehicle';
         minClearance = 0;
         break;
       }
@@ -158,11 +173,27 @@ export function createSession(options = {}) {
       }
     }
 
-    ruleTracker.update(player, lightStates, dt, vehicles);
+    if (!collisionTarget && pedestrians.length > 0) {
+      for (let i = 0; i < pedestrians.length; i++) {
+        const ped = pedestrians[i];
+        if (checkObbCollision(playerBox, ped, 0)) {
+          collisionTarget = 'pedestrian';
+          minClearance = 0;
+          break;
+        }
+        const d = Math.hypot(ped.x - player.x, ped.z - player.z);
+        if (d < 12.0) {
+          const c = obbClearanceMeters(playerBox, ped);
+          if (c < minClearance) minClearance = c;
+        }
+      }
+    }
 
-    if (collided) {
+    ruleTracker.update(player, lightStates, dt, vehicles, pedestrians);
+
+    if (collisionTarget) {
       status = 'collided';
-      result = buildResult('collided');
+      result = buildResult('collided', collisionTarget);
     } else if (
       pointInBox(player.x, player.z, scenario.targetZone) &&
       Math.abs(angleDiff(scenario.targetZone.yaw, player.yaw)) <= scenario.targetZone.headingTolerance
@@ -225,6 +256,7 @@ export function createSession(options = {}) {
         speedMph: Math.abs(player.speed) * MPS_TO_MPH,
       },
       vehicles,
+      pedestrians,
       lightStates,
       minClearance: Number.isFinite(minClearance) ? minClearance : null,
       liveHints: ruleTracker.getLiveHints(),
