@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MPS_TO_MPH, clamp } from '../sim/math.js';
+import { CABIN_SPECS } from '../sim/cabinSpecs.js';
 import { buildScenarioWorld } from './roadBuilder.js';
 import { createAICarMesh } from './aiCarMesh.js';
 import { createPlayerInterior } from './playerInterior.js';
@@ -41,7 +42,7 @@ export function createSceneManager(canvas) {
   headRig.rotation.order = 'YXZ';
   playerCarGroup.add(headRig);
 
-  const driverCamera = new THREE.PerspectiveCamera(62, 16 / 9, 0.08, 450);
+  const driverCamera = new THREE.PerspectiveCamera(CABIN_SPECS.mainCameraFov, 16 / 9, 0.08, 450);
   headRig.add(driverCamera);
 
   let lookYaw = 0;

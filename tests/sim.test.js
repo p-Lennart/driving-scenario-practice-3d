@@ -34,8 +34,9 @@ import {
 } from '../src/sim/vehiclePhysics.js';
 import { createTrafficLightController } from '../src/sim/trafficLights.js';
 import { SCENARIO_LIST, getScenario } from '../src/sim/scenarios.js';
-import { DENSITY_PRESETS, createTrafficEngine } from '../src/sim/trafficEngine.js';
+import { AI_CAR_ARCHETYPES, DENSITY_PRESETS, createTrafficEngine } from '../src/sim/trafficEngine.js';
 import { createSession } from '../src/sim/session.js';
+import { CABIN_SPECS, computeAdjacentBlindSpot, getAPillarSlopeDeg } from '../src/sim/cabinSpecs.js';
 
 function approxEqual(actual, expected, tol = 1e-4, msg = '') {
   assert.ok(
@@ -800,4 +801,47 @@ test('session: highway-onramp 45+ mph + left signal + clean merge passes, slow/n
   assert.equal(sigCheck.passed, false);
   assert.equal(spdCheck.passed, false);
   assert.equal(slowRes.result.passedAll, false);
+});
+
+// ============================================================================
+// 7. cabinSpecs.js: sedan A-pillar slant, roof/floor enclosure & blind spots
+// ============================================================================
+test('cabinSpecs: sedan A-pillar slant, roof/floor enclosure, forward mirrors, and genuine blind spot', () => {
+  const slopeDeg = getAPillarSlopeDeg();
+  assert.ok(
+    slopeDeg >= 30 && slopeDeg <= 40,
+    `Expected sedan A-pillar slope in [30, 40] deg, got ${slopeDeg.toFixed(2)}`
+  );
+
+  const { pillars, roof, floor, mirrors } = CABIN_SPECS;
+  assert.ok(roof.minX <= pillars.aLeft.top[0] && roof.maxX >= pillars.aRight.top[0]);
+  assert.ok(roof.minZ <= pillars.aLeft.top[2] && roof.maxZ >= pillars.cLeft.top[2]);
+  assert.ok(floor.minX <= pillars.aLeft.bottom[0] && floor.maxX >= pillars.aRight.bottom[0]);
+  assert.ok(floor.minZ <= pillars.aLeft.bottom[2] && floor.maxZ >= pillars.cLeft.bottom[2]);
+
+  assert.ok(mirrors.left.pos[2] <= -0.9, `Left mirror z=${mirrors.left.pos[2]} should sit near A-pillar`);
+  assert.ok(mirrors.right.pos[2] <= -0.9, `Right mirror z=${mirrors.right.pos[2]} should sit near A-pillar`);
+
+  const aspects = [16 / 9, 16 / 10, 4 / 3];
+  for (const side of ['left', 'right']) {
+    for (const [archName, arch] of Object.entries(AI_CAR_ARCHETYPES)) {
+      for (const aspect of aspects) {
+        const res = computeAdjacentBlindSpot({
+          side,
+          aspect,
+          carLength: arch.length,
+          carWidth: arch.width,
+          laneOffset: LANE_WIDTH,
+        });
+        assert.ok(
+          res.blindSpotGapMeters >= 1.0,
+          `${side} ${archName} aspect=${aspect.toFixed(2)}: expected blindSpotGapMeters >= 1.0, got ${res.blindSpotGapMeters.toFixed(3)}`
+        );
+        assert.ok(
+          res.sideMirrorFarStartZ >= 45,
+          `${side} ${archName}: expected sideMirrorFarStartZ >= 45m, got ${res.sideMirrorFarStartZ.toFixed(2)}`
+        );
+      }
+    }
+  }
 });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CABIN_SPECS } from '../sim/cabinSpecs.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -36,7 +37,8 @@ function createMirrorPlaneGeometry(width, height) {
 
 export function createPlayerInterior(renderer) {
   const group = new THREE.Group();
-  const driverEyeLocal = new THREE.Vector3(-0.38, 1.24, 0.18);
+  const { driverEye, pillars, roof, floor, cluster, mirrors: mirrorSpecs } = CABIN_SPECS;
+  const driverEyeLocal = new THREE.Vector3(driverEye.x, driverEye.y, driverEye.z);
 
   const disposables = {
     geometries: [],
@@ -56,15 +58,39 @@ export function createPlayerInterior(renderer) {
 
   const pillarMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1e232a,
+      color: 0x1e242d,
       roughness: 0.85,
       metalness: 0.08,
     })
   );
 
+  const roofMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2b313c,
+      roughness: 0.92,
+      metalness: 0.04,
+    })
+  );
+
+  const floorMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x161a21,
+      roughness: 0.95,
+      metalness: 0.03,
+    })
+  );
+
+  const lowerTubMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1b2028,
+      roughness: 0.88,
+      metalness: 0.06,
+    })
+  );
+
   const housingMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x15181d,
+      color: 0x14171c,
       roughness: 0.72,
       metalness: 0.15,
     })
@@ -77,40 +103,98 @@ export function createPlayerInterior(renderer) {
     return mesh;
   };
 
-  // --- Essential Cabin Reference Frame ONLY (no steering wheel, seats, doors, vents, wipers, clutter) ---
-  // A-pillars (slim so forward sightlines stay wide open)
-  addBeam([-0.80, 0.94, -0.92], [-0.70, 1.48, -0.58], 0.052, 0.052);
-  addBeam([+0.80, 0.94, -0.92], [+0.70, 1.48, -0.58], 0.052, 0.052);
+  const addBox = (size, pos, mat) => {
+    const geo = trackGeo(new THREE.BoxGeometry(size[0], size[1], size[2]));
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(pos[0], pos[1], pos[2]);
+    group.add(mesh);
+    return mesh;
+  };
 
-  // B-pillars at z = +0.42 (true shoulder blind-spot check reference)
-  addBeam([-0.81, 0.93, +0.42], [-0.70, 1.48, +0.42], 0.050, 0.11);
-  addBeam([+0.81, 0.93, +0.42], [+0.70, 1.48, +0.42], 0.050, 0.11);
+  // --- Sedan Cabin Reference Frame (pillars, roof, floor/tub, mirrors, cluster ONLY) ---
+  // Upper A-, B-, and C-pillars from beltline to roof
+  for (const spec of Object.values(pillars)) {
+    addBeam(spec.bottom, spec.top, spec.width, spec.depth, pillarMat);
+    // Lower pillar continuations anchoring cleanly down to floor/rocker level
+    addBeam(
+      [spec.bottom[0], floor.y, spec.bottom[2]],
+      spec.bottom,
+      spec.width,
+      spec.depth,
+      pillarMat
+    );
+  }
 
-  // C-pillars around z = +1.35 (angled rear pillars)
-  addBeam([-0.80, 0.95, +1.35], [-0.69, 1.47, +0.98], 0.050, 0.12);
-  addBeam([+0.80, 0.95, +1.35], [+0.69, 1.47, +0.98], 0.050, 0.12);
+  // Roof rails & windshield/rear headers connecting pillar tops
+  const aL = pillars.aLeft.top;
+  const aR = pillars.aRight.top;
+  const bL = pillars.bLeft.top;
+  const bR = pillars.bRight.top;
+  const cL = pillars.cLeft.top;
+  const cR = pillars.cRight.top;
 
-  // Minimal slim roof rails & headers
-  addBeam([-0.70, 1.48, -0.58], [+0.70, 1.48, -0.58], 0.042, 0.045);
-  addBeam([-0.69, 1.47, +0.98], [+0.69, 1.47, +0.98], 0.042, 0.045);
-  addBeam([-0.70, 1.48, -0.58], [-0.70, 1.48, +0.42], 0.042, 0.042);
-  addBeam([+0.70, 1.48, -0.58], [+0.70, 1.48, +0.42], 0.042, 0.042);
-  addBeam([-0.70, 1.48, +0.42], [-0.69, 1.47, +0.98], 0.042, 0.042);
-  addBeam([+0.70, 1.48, +0.42], [+0.69, 1.47, +0.98], 0.042, 0.042);
+  addBeam(aL, aR, 0.044, 0.048, pillarMat);
+  addBeam(cL, cR, 0.044, 0.048, pillarMat);
+  addBeam(aL, bL, 0.042, 0.044, pillarMat);
+  addBeam(aR, bR, 0.042, 0.044, pillarMat);
+  addBeam(bL, cL, 0.042, 0.044, pillarMat);
+  addBeam(bR, cR, 0.042, 0.044, pillarMat);
 
-  // Minimal beltline & windshield/rear sills connecting pillars
-  addBeam([-0.80, 0.94, -0.92], [+0.80, 0.94, -0.92], 0.040, 0.055);
-  addBeam([-0.80, 0.95, +1.35], [+0.80, 0.95, +1.35], 0.040, 0.055);
-  addBeam([-0.80, 0.94, -0.92], [-0.81, 0.93, +0.42], 0.038, 0.038);
-  addBeam([+0.80, 0.94, -0.92], [+0.81, 0.93, +0.42], 0.038, 0.038);
-  addBeam([-0.81, 0.93, +0.42], [-0.80, 0.95, +1.35], 0.038, 0.038);
-  addBeam([+0.81, 0.93, +0.42], [+0.80, 0.95, +1.35], 0.038, 0.038);
+  // Solid cabin roof (headliner) closing the ceiling between front header, side rails, and rear header
+  addBox(
+    [roof.maxX - roof.minX, roof.thickness, roof.maxZ - roof.minZ],
+    [(roof.minX + roof.maxX) * 0.5, roof.y, (roof.minZ + roof.maxZ) * 0.5],
+    roofMat
+  );
 
-  // Minimal matte cowl shelf supporting the speedometer cluster
-  const cowlGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.026, 0.18));
-  const cowlMesh = new THREE.Mesh(cowlGeo, pillarMat);
-  cowlMesh.position.set(-0.38, 0.885, -0.84);
-  group.add(cowlMesh);
+  // Beltline & windshield/rear sills connecting pillar bases
+  const aLb = pillars.aLeft.bottom;
+  const aRb = pillars.aRight.bottom;
+  const bLb = pillars.bLeft.bottom;
+  const bRb = pillars.bRight.bottom;
+  const cLb = pillars.cLeft.bottom;
+  const cRb = pillars.cRight.bottom;
+
+  addBeam(aLb, aRb, 0.042, 0.056, pillarMat);
+  addBeam(cLb, cRb, 0.042, 0.056, pillarMat);
+  addBeam(aLb, bLb, 0.040, 0.040, pillarMat);
+  addBeam(aRb, bRb, 0.040, 0.040, pillarMat);
+  addBeam(bLb, cLb, 0.040, 0.040, pillarMat);
+  addBeam(bRb, cRb, 0.040, 0.040, pillarMat);
+
+  // Solid cabin floor pan
+  addBox(
+    [floor.maxX - floor.minX, floor.thickness, floor.maxZ - floor.minZ],
+    [(floor.minX + floor.maxX) * 0.5, floor.y, (floor.minZ + floor.maxZ) * 0.5],
+    floorMat
+  );
+
+  // Left & right lower door/rocker panels below beltline (blocks road bleed-through)
+  addBox([0.036, 0.65, 2.82], [-0.805, 0.605, 0.21], lowerTubMat);
+  addBox([0.036, 0.65, 2.82], [+0.805, 0.605, 0.21], lowerTubMat);
+
+  // Minimal dash/cowl top shelf & slanted front firewall bulkhead
+  addBox([1.60, 0.032, 0.42], [0.0, 0.905, -1.00], lowerTubMat);
+  const fwY0 = 0.90;
+  const fwZ0 = -0.80;
+  const fwY1 = floor.y;
+  const fwZ1 = -1.16;
+  const fwLen = Math.hypot(fwY0 - fwY1, fwZ0 - fwZ1);
+  const fwGeo = trackGeo(new THREE.BoxGeometry(1.60, fwLen, 0.036));
+  const fwMesh = new THREE.Mesh(fwGeo, lowerTubMat);
+  fwMesh.position.set(0.0, (fwY0 + fwY1) * 0.5, (fwZ0 + fwZ1) * 0.5);
+  fwMesh.quaternion.setFromUnitVectors(
+    UP,
+    new THREE.Vector3(0, fwY0 - fwY1, fwZ0 - fwZ1).normalize()
+  );
+  group.add(fwMesh);
+
+  // Minimal rear parcel shelf & rear bulkhead
+  addBox([1.58, 0.032, 0.42], [0.0, 0.935, 1.41], lowerTubMat);
+  addBox([1.58, 0.66, 0.036], [0.0, 0.61, 1.62], lowerTubMat);
+
+  // Slim cluster mounting base on top of the dash shelf
+  addBox([0.34, 0.018, 0.14], [cluster.pos[0], 0.922, cluster.pos[2]], pillarMat);
 
   // --- 3 Live WebGLRenderTarget Mirrors ---
   const mirrors = [];
@@ -168,57 +252,39 @@ export function createPlayerInterior(renderer) {
     mirrors.push({ rt, cam });
   }
 
-  // Overhead rearview mirror (stem attached to top-back of bezel)
-  addMirror({
-    pos: new THREE.Vector3(0.0, 1.38, -0.64),
-    width: 0.26,
-    height: 0.075,
-    rtWidth: 512,
-    rtHeight: 148,
-    camPos: new THREE.Vector3(0.0, 1.38, -0.60),
-    camTarget: new THREE.Vector3(0.0, 1.35, 10.0),
-    fov: 28,
-    stemFrom: [0.0, 1.48, -0.58],
-    stemLocalAnchor: new THREE.Vector3(0.0, 0.044, -0.012),
-  });
+  function addMirrorFromSpec(spec, yawDirSign) {
+    const pos = new THREE.Vector3(spec.pos[0], spec.pos[1], spec.pos[2]);
+    const camPos = new THREE.Vector3(spec.camPos[0], spec.camPos[1], spec.camPos[2]);
+    const yawRad = (spec.yawOutDeg * Math.PI) / 180;
+    const camTarget = new THREE.Vector3(
+      camPos.x + yawDirSign * 10 * Math.sin(yawRad),
+      camPos.y - 0.02,
+      camPos.z + 10 * Math.cos(yawRad)
+    );
+    addMirror({
+      pos,
+      width: spec.width,
+      height: spec.height,
+      rtWidth: spec.rtWidth,
+      rtHeight: spec.rtHeight,
+      camPos,
+      camTarget,
+      fov: spec.fov,
+      stemFrom: spec.stemFrom,
+      stemLocalAnchor: new THREE.Vector3(
+        spec.stemLocalAnchor[0],
+        spec.stemLocalAnchor[1],
+        spec.stemLocalAnchor[2]
+      ),
+    });
+  }
 
-  // Left side mirror (~10 deg outward left from +Z, stem attached to inner-back bezel edge)
-  const leftYawOut = (10 * Math.PI) / 180;
-  addMirror({
-    pos: new THREE.Vector3(-0.97, 0.96, -0.56),
-    width: 0.19,
-    height: 0.11,
-    rtWidth: 420,
-    rtHeight: 244,
-    camPos: new THREE.Vector3(-0.97, 0.96, -0.54),
-    camTarget: new THREE.Vector3(
-      -0.97 - 10 * Math.sin(leftYawOut),
-      0.94,
-      -0.54 + 10 * Math.cos(leftYawOut)
-    ),
-    fov: 34,
-    stemFrom: [-0.81, 0.94, -0.66],
-    stemLocalAnchor: new THREE.Vector3(+0.100, 0.0, -0.012),
-  });
-
-  // Right side mirror (~14 deg outward right from +Z, stem attached to inner-back bezel edge)
-  const rightYawOut = (14 * Math.PI) / 180;
-  addMirror({
-    pos: new THREE.Vector3(+0.97, 0.96, -0.56),
-    width: 0.19,
-    height: 0.11,
-    rtWidth: 420,
-    rtHeight: 244,
-    camPos: new THREE.Vector3(+0.97, 0.96, -0.54),
-    camTarget: new THREE.Vector3(
-      +0.97 + 10 * Math.sin(rightYawOut),
-      0.94,
-      -0.54 + 10 * Math.cos(rightYawOut)
-    ),
-    fov: 40,
-    stemFrom: [+0.81, 0.94, -0.68],
-    stemLocalAnchor: new THREE.Vector3(-0.100, 0.0, -0.012),
-  });
+  // Overhead rearview mirror
+  addMirrorFromSpec(mirrorSpecs.rearview, 0);
+  // Left side mirror (forward near A-pillar, angled wider for authentic blind spot)
+  addMirrorFromSpec(mirrorSpecs.left, -1);
+  // Right side mirror (forward near A-pillar, angled wider for authentic blind spot)
+  addMirrorFromSpec(mirrorSpecs.right, +1);
 
   // --- Speedometer & Turn Signal Cluster (512x160 CanvasTexture) ---
   const clusterCanvas = document.createElement('canvas');
@@ -235,18 +301,18 @@ export function createPlayerInterior(renderer) {
   }
   disposables.textures.push(clusterTex);
 
-  const clusterPos = new THREE.Vector3(-0.38, 0.94, -0.82);
+  const clusterPos = new THREE.Vector3(cluster.pos[0], cluster.pos[1], cluster.pos[2]);
   const clusterGroup = new THREE.Group();
   clusterGroup.position.copy(clusterPos);
   orientPlusZToward(clusterGroup, clusterPos, driverEyeLocal);
   group.add(clusterGroup);
 
-  const clusterBackGeo = trackGeo(new THREE.BoxGeometry(0.295, 0.10, 0.014));
+  const clusterBackGeo = trackGeo(new THREE.BoxGeometry(cluster.width + 0.015, cluster.height + 0.012, 0.014));
   const clusterBack = new THREE.Mesh(clusterBackGeo, housingMat);
   clusterBack.position.set(0, 0, -0.008);
   clusterGroup.add(clusterBack);
 
-  const clusterPlaneGeo = trackGeo(new THREE.PlaneGeometry(0.28, 0.0875));
+  const clusterPlaneGeo = trackGeo(new THREE.PlaneGeometry(cluster.width, cluster.height));
   const clusterPlaneMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: clusterTex,
@@ -311,7 +377,6 @@ export function createPlayerInterior(renderer) {
 
     ctx.clearRect(0, 0, w, h);
 
-    // Panel background
     ctx.fillStyle = '#090e14';
     ctx.fillRect(0, 0, w, h);
 
@@ -319,11 +384,9 @@ export function createPlayerInterior(renderer) {
     ctx.lineWidth = 4;
     ctx.strokeRect(2, 2, w - 4, h - 4);
 
-    // Left / Right turn signal indicators
     drawArrow(66, 74, -1, leftOn);
     drawArrow(w - 66, 74, 1, rightOn);
 
-    // Subtle speed bar (0 - 75 mph)
     const barX = 136;
     const barY = 128;
     const barW = 240;
@@ -336,7 +399,6 @@ export function createPlayerInterior(renderer) {
     ctx.fillStyle = roundedSpeed >= 50 ? '#38bdf8' : '#22d3ee';
     ctx.fillRect(barX, barY, Math.round(barW * frac), barH);
 
-    // Digital MPH readout
     ctx.fillStyle = '#f8fafc';
     ctx.font = '700 72px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
@@ -348,7 +410,6 @@ export function createPlayerInterior(renderer) {
     ctx.textAlign = 'left';
     ctx.fillText('MPH', w * 0.5 + 34, 78);
 
-    // Reverse badge when in R
     if (gear === 'R') {
       ctx.fillStyle = '#ef4444';
       ctx.fillRect(w * 0.5 + 36, 26, 36, 30);
@@ -362,7 +423,6 @@ export function createPlayerInterior(renderer) {
     clusterTex.needsUpdate = true;
   }
 
-  // Initial draw
   updateCluster({ speedMph: 0, gear: 'D', signal: 'none', signalFlashOn: false });
 
   function renderMirrors(scene, carGroup) {
